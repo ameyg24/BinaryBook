@@ -1,6 +1,7 @@
 #include "OrderBook.hpp"
 #include "Order.hpp"
 #include <iterator>
+#include <algorithm>
 std::optional<int> OrderBook::getBestBid() const {
     if (bids_.empty()) return std::nullopt;
     return bids_.begin()->first;
@@ -39,4 +40,37 @@ bool OrderBook::addOrder(Order order) {
         orderLookup_[orderid_] = std::prev(level.end());
     }
     return true;
+};
+
+std::vector<Trade> OrderBook::matchOrder(Order order) {
+    std::vector<Trade> trades;
+    if (order.getSide() != Side::Buy || orderLookup_.contains(order.getOrderId()) || order.getOrderType() == OrderType::Market) return trades;
+    while (order.getRemainingQuantity() > 0) {
+        if (asks_.empty() || asks_.begin()->first > order.getPriceCents()) break;
+
+        auto best_ask = asks_.begin();
+        int price = best_ask->first;
+        auto& level = best_ask->second;
+
+        auto& restingOrder = level.front(); //*best_ask needs to be done because optional requires * to get the value
+        int trade_quantity = std::min(order.getRemainingQuantity(), restingOrder.getRemainingQuantity());
+        order.fill(trade_quantity);
+        restingOrder.fill(trade_quantity);
+
+        Trade trade(order.getOrderId(), restingOrder.getOrderId(), price, trade_quantity);
+        trades.push_back(trade);
+
+        if (restingOrder.isFilled()) {
+            orderLookup_.erase(restingOrder.getOrderId());
+            level.pop_front();
+            if (level.empty()) {
+                asks_.erase(best_ask);
+            }
+        }
+    }
+    if (!order.isFilled()) {
+        addOrder(order);
+    }
+
+    return trades;
 };
