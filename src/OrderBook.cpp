@@ -44,29 +44,41 @@ bool OrderBook::addOrder(Order order) {
 
 std::vector<Trade> OrderBook::matchOrder(Order order) {
     std::vector<Trade> trades;
-    if (order.getSide() != Side::Buy || orderLookup_.contains(order.getOrderId()) || order.getOrderType() == OrderType::Market) return trades;
-    while (order.getRemainingQuantity() > 0) {
-        if (asks_.empty() || asks_.begin()->first > order.getPriceCents()) break;
-
-        auto best_ask = asks_.begin();
-        int price = best_ask->first;
-        auto& level = best_ask->second;
-
-        auto& restingOrder = level.front(); //*best_ask needs to be done because optional requires * to get the value
-        int trade_quantity = std::min(order.getRemainingQuantity(), restingOrder.getRemainingQuantity());
-        order.fill(trade_quantity);
-        restingOrder.fill(trade_quantity);
-
-        Trade trade(order.getOrderId(), restingOrder.getOrderId(), price, trade_quantity);
-        trades.push_back(trade);
-
-        if (restingOrder.isFilled()) {
-            orderLookup_.erase(restingOrder.getOrderId());
-            level.pop_front();
-            if (level.empty()) {
-                asks_.erase(best_ask);
+    if (orderLookup_.contains(order.getOrderId()) || order.getOrderType() == OrderType::Market) return trades;
+    auto match = [&] (auto& oppositeBook) {
+        while (order.getRemainingQuantity() > 0) {
+            if (order.getSide() == Side::Buy) {
+                if (oppositeBook.empty() || oppositeBook.begin()->first > order.getPriceCents()) break;
+            } else {
+                if (oppositeBook.empty() || oppositeBook.begin()->first < order.getPriceCents()) break;
             }
-        }
+            auto best_option = oppositeBook.begin();
+            int price = best_option->first;
+            auto& level = best_option->second;
+
+            auto& restingOrder = level.front(); 
+            int trade_quantity = std::min(order.getRemainingQuantity(), restingOrder.getRemainingQuantity());
+            order.fill(trade_quantity);
+            restingOrder.fill(trade_quantity);
+
+            int buyer_id = order.getSide() == Side::Buy ? order.getOrderId() : restingOrder.getOrderId();
+            int seller_id = order.getSide() == Side::Sell ? order.getOrderId() : restingOrder.getOrderId();
+            Trade trade(buyer_id, seller_id, price, trade_quantity);
+            trades.push_back(trade);
+
+            if (restingOrder.isFilled()) {
+                orderLookup_.erase(restingOrder.getOrderId());
+                level.pop_front();
+                if (level.empty()) {
+                    oppositeBook.erase(best_option);
+                }
+            }
+        } 
+    };
+    if (order.getSide() == Side::Buy) {
+        match(asks_);
+    } else {
+        match(bids_);
     }
     if (!order.isFilled()) {
         addOrder(order);

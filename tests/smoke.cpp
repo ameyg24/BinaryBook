@@ -134,8 +134,30 @@ void testOrderBook() {
     assert(orderbook.getOrderCount() == 5);
 }
 
+void testTradeParticipants() {
+    const Order buy(105, Side::Buy, OrderType::Limit, 15005, 10);
+    const Order sell(101, Side::Sell, OrderType::Limit, 15000, 10);
+
+    for (Side incoming : {Side::Buy, Side::Sell}) {
+        OrderBook book;
+        const bool incomingBuy = incoming == Side::Buy;
+        const bool added = book.addOrder(incomingBuy ? sell : buy);
+        assert(added);
+
+        const auto trades = book.matchOrder(incomingBuy ? buy : sell);
+        assert(trades.size() == 1);
+        assert(trades.front().buyerOrderId == 105);
+        assert(trades.front().sellerOrderId == 101);
+        assert(trades.front().priceCents == (incomingBuy ? 15000 : 15005));
+        assert(trades.front().quantity == 10);
+        assert(book.getOrderCount() == 0);
+        assert(!book.getBestBid() && !book.getBestAsk());
+    }
+}
+
 int main() {
     testOrder();
     testOrderBook();
+    testTradeParticipants();
     return 0;
 }
