@@ -68,6 +68,30 @@ void testOrder() {
     assert(marketOrder.getRemainingQuantity() == 100);
 }
 
+void testQuantityReductions() {
+    Order order(101, Side::Buy, OrderType::Limit, 15000, 100);
+    bool success = order.reduceQuantity(80);
+    assert(success && order.getRemainingQuantity() == 80);
+    assert(order.getFilledQuantity() == 0 && !order.isPartiallyFilled());
+
+    success = order.fill(30);
+    assert(success && order.getRemainingQuantity() == 50);
+    for (int target : {-1, 0, 50, 51}) {
+        success = order.reduceQuantity(target);
+        assert(!success);
+        assert(order.getRemainingQuantity() == 50);
+        assert(order.getFilledQuantity() == 30);
+    }
+
+    success = order.reduceQuantity(20);
+    assert(success && order.getRemainingQuantity() == 20);
+    assert(order.getFilledQuantity() == 30 && order.isPartiallyFilled());
+    success = order.fill(20);
+    assert(success && order.isFilled() && !order.isPartiallyFilled());
+    assert(order.getRemainingQuantity() == 0);
+    assert(order.getOriginalQuantity() == 100 && order.getFilledQuantity() == 50);
+}
+
 void testOrderBook() {
     OrderBook orderbook;
     assert(orderbook.getBestBid() == std::nullopt);
@@ -215,6 +239,7 @@ void testCancellation(Side resting) {
 
 int main() {
     testOrder();
+    testQuantityReductions();
     testOrderBook();
     testTradeParticipants();
     testMarketOrders(Side::Buy);

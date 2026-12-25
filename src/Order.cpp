@@ -6,7 +6,8 @@ Order::Order(int orderId, Side side, OrderType orderType, int priceCents, int or
     orderType_(orderType), 
     priceCents_(priceCents), 
     originalQuantity_(originalQuantity), 
-    remainingQuantity_(originalQuantity) 
+    remainingQuantity_(originalQuantity),
+    filledQuantity_(0)
 {
     if (originalQuantity_ <= 0) {
         throw std::invalid_argument("Quantity must be positive");
@@ -30,7 +31,17 @@ Side Order::getSide() const {
 OrderType Order::getOrderType() const {
     return orderType_;
 }
-    
+
+int Order::getFilledQuantity() const {
+    return filledQuantity_;
+}
+
+bool Order::reduceQuantity(int newRemainingQuantity) {
+    if (newRemainingQuantity >= remainingQuantity_ || newRemainingQuantity <= 0) return false;
+    remainingQuantity_ = newRemainingQuantity;
+    return true;
+}
+
 int Order::getPriceCents() const {
     return priceCents_;
 }
@@ -48,7 +59,7 @@ bool Order::isFilled() const {
 }
 
 bool Order::isPartiallyFilled() const {
-    return (remainingQuantity_ < originalQuantity_ && remainingQuantity_ > 0);
+    return (filledQuantity_ > 0 && remainingQuantity_ > 0);
 }
 
 bool Order::fill(int quantity) {
@@ -56,5 +67,6 @@ bool Order::fill(int quantity) {
         return false;
     }
     remainingQuantity_ -= quantity;
+    filledQuantity_ += quantity;
     return true;
 }
