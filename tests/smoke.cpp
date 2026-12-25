@@ -155,9 +155,36 @@ void testTradeParticipants() {
     }
 }
 
+void testMarketOrders(Side incoming) {
+    OrderBook empty;
+    const auto noTrades = empty.matchOrder({104, incoming, OrderType::Market, 0, 400});
+    assert(noTrades.empty());
+    assert(empty.getOrderCount() == 0);
+    assert(!empty.getBestBid() && !empty.getBestAsk());
+
+    const Side resting = incoming == Side::Buy ? Side::Sell : Side::Buy;
+    const int priceStep = incoming == Side::Buy ? 5 : -5;
+    for (int quantity : {350, 400}) {
+        OrderBook book;
+        book.addOrder({103, resting, OrderType::Limit, 15000 + 2 * priceStep, 200});
+        book.addOrder({101, resting, OrderType::Limit, 15000, 100});
+        book.addOrder({102, resting, OrderType::Limit, 15000 + priceStep, 50});
+
+        const auto trades = book.matchOrder({104, incoming, OrderType::Market, 0, quantity});
+        assert(trades.size() == 3);
+        assert(trades[0].priceCents == 15000 && trades[0].quantity == 100);
+        assert(trades[1].priceCents == 15000 + priceStep && trades[1].quantity == 50);
+        assert(trades[2].priceCents == 15000 + 2 * priceStep && trades[2].quantity == 200);
+        assert(book.getOrderCount() == 0);
+        assert(!book.getBestBid() && !book.getBestAsk());
+    }
+}
+
 int main() {
     testOrder();
     testOrderBook();
     testTradeParticipants();
+    testMarketOrders(Side::Buy);
+    testMarketOrders(Side::Sell);
     return 0;
 }

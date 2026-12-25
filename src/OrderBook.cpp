@@ -44,13 +44,16 @@ bool OrderBook::addOrder(Order order) {
 
 std::vector<Trade> OrderBook::matchOrder(Order order) {
     std::vector<Trade> trades;
-    if (orderLookup_.contains(order.getOrderId()) || order.getOrderType() == OrderType::Market) return trades;
+    bool isMarket = (order.getOrderType() == OrderType::Market);
+    if (orderLookup_.contains(order.getOrderId())) return trades;
     auto match = [&] (auto& oppositeBook) {
-        while (order.getRemainingQuantity() > 0) {
-            if (order.getSide() == Side::Buy) {
-                if (oppositeBook.empty() || oppositeBook.begin()->first > order.getPriceCents()) break;
-            } else {
-                if (oppositeBook.empty() || oppositeBook.begin()->first < order.getPriceCents()) break;
+        while (order.getRemainingQuantity() > 0 && !oppositeBook.empty()) {
+            if (!isMarket) {
+                if (order.getSide() == Side::Buy) {
+                    if (oppositeBook.empty() || oppositeBook.begin()->first > order.getPriceCents()) break;
+                } else {
+                    if (oppositeBook.empty() || oppositeBook.begin()->first < order.getPriceCents()) break;
+                }
             }
             auto best_option = oppositeBook.begin();
             int price = best_option->first;
@@ -80,7 +83,7 @@ std::vector<Trade> OrderBook::matchOrder(Order order) {
     } else {
         match(bids_);
     }
-    if (!order.isFilled()) {
+    if (!order.isFilled() && !isMarket) {
         addOrder(order);
     }
 
