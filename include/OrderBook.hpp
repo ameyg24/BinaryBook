@@ -9,6 +9,11 @@
 #include <optional>
 #include <cstddef>
 #include "Order.hpp"
+
+struct ModifyResult {
+    bool accepted;
+    std::vector<Trade> trades;
+};
 class OrderBook {
 private:
     std::map<int, std::list<Order>, std::greater<int>> bids_;
@@ -21,5 +26,6 @@ public:
     std::size_t getOrderCount() const;
     std::vector<Trade> matchOrder(Order order);
     bool cancelOrder(int orderId);
+    ModifyResult modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity);
 };
 

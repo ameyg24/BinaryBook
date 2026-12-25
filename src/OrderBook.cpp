@@ -105,3 +105,33 @@ bool OrderBook::cancelOrder(int orderId) {
     orderLookup_.erase(orderId);
     return true;
 };
+
+ModifyResult OrderBook::modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity) {
+    ModifyResult res{false, {}};
+    auto it = orderLookup_.find(orderId);
+    if (it == orderLookup_.end() || newRemainingQuantity < 0) return res;
+    if (newRemainingQuantity == 0) {
+        cancelOrder(orderId);
+        res.accepted = true;
+        return res;
+    }
+    if (newPriceCents <= 0) return res;
+    auto orderIt = it->second;
+    if (orderIt->getPriceCents() == newPriceCents ) {
+        if (orderIt->getRemainingQuantity() == newRemainingQuantity) {
+            res.accepted = true;
+            return res;
+        }
+        if (orderIt->getRemainingQuantity() > newRemainingQuantity) {
+            orderIt->reduceQuantity(newRemainingQuantity);
+            res.accepted = true;
+            return res;
+        }
+    }
+    Order new_order(orderId, orderIt->getSide(), orderIt->getOrderType(), newPriceCents, newRemainingQuantity);
+    cancelOrder(orderId);
+    res.accepted = true;
+    res.trades = matchOrder(new_order);
+    return res;
+
+};

@@ -237,6 +237,48 @@ void testCancellation(Side resting) {
     assert(!book.getBestBid() && !book.getBestAsk());
 }
 
+void testModificationPriority() {
+    for (int quantity : {50, 100, 150}) {
+        OrderBook book;
+        book.addOrder({101, Side::Buy, OrderType::Limit, 15000, 100});
+        book.addOrder({102, Side::Buy, OrderType::Limit, 15000, 100});
+        const auto result = book.modifyOrder(101, 15000, quantity);
+        assert(result.accepted && result.trades.empty());
+
+        const auto trades = book.matchOrder({103, Side::Sell, OrderType::Market, 0, 300});
+        assert(trades.size() == 2);
+        const int modifiedIndex = quantity > 100 ? 1 : 0;
+        assert(trades[modifiedIndex].buyerOrderId == 101);
+        assert(trades[modifiedIndex].quantity == quantity);
+        assert(trades[1 - modifiedIndex].buyerOrderId == 102);
+        assert(trades[1 - modifiedIndex].quantity == 100);
+        assert(book.getOrderCount() == 0);
+    }
+}
+
+void testModificationRequests() {
+    OrderBook book;
+    book.addOrder({101, Side::Buy, OrderType::Limit, 15000, 100});
+    book.addOrder({102, Side::Sell, OrderType::Limit, 15005, 40});
+    const auto unknown = book.modifyOrder(999, 15000, 10);
+    const auto invalidPrice = book.modifyOrder(101, 0, 10);
+    const auto invalidQuantity = book.modifyOrder(101, 15000, -1);
+    assert(!unknown.accepted && !invalidPrice.accepted && !invalidQuantity.accepted);
+    assert(book.getOrderCount() == 2 && book.getBestBid() == 15000);
+
+    const auto crossed = book.modifyOrder(101, 15010, 60);
+    assert(crossed.accepted && crossed.trades.size() == 1);
+    const auto& trade = crossed.trades.front();
+    assert(trade.buyerOrderId == 101 && trade.sellerOrderId == 102);
+    assert(trade.priceCents == 15005 && trade.quantity == 40);
+    assert(book.getBestBid() == 15010 && !book.getBestAsk());
+    assert(book.getOrderCount() == 1);
+
+    const auto cancelled = book.modifyOrder(101, 15010, 0);
+    assert(cancelled.accepted && cancelled.trades.empty());
+    assert(book.getOrderCount() == 0 && !book.getBestBid());
+}
+
 int main() {
     testOrder();
     testQuantityReductions();
@@ -246,5 +288,7 @@ int main() {
     testMarketOrders(Side::Sell);
     testCancellation(Side::Buy);
     testCancellation(Side::Sell);
+    testModificationPriority();
+    testModificationRequests();
     return 0;
 }
