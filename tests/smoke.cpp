@@ -1,3 +1,4 @@
+#include "Event.hpp"
 #include "Order.hpp"
 #include "OrderBook.hpp"
 #include <cassert>
@@ -279,7 +280,28 @@ void testModificationRequests() {
     assert(book.getOrderCount() == 0 && !book.getBestBid());
 }
 
+void testEventValidation() {
+    assert(isValidEvent({1, EventType::Add, 101, Side::Buy, OrderType::Limit, 15000, 10}));
+    assert(!isValidEvent({1, EventType::Add, 101, Side::Buy, OrderType::Limit, 0, 10}));
+    assert(!isValidEvent({1, EventType::Add, 101, Side::Buy, OrderType::Limit, 15000, {}}));
+    assert(!isValidEvent({1, EventType::Add, 101, Side::Buy, OrderType::Limit, 15000, 0}));
+    assert(isValidEvent({1, EventType::Add, 101, Side::Sell, OrderType::Market, 0, 10}));
+    assert(!isValidEvent({1, EventType::Add, 101, Side::Sell, OrderType::Market, 15000, 10}));
+
+    assert(isValidEvent({2, EventType::Cancel, 101, {}, {}, {}, {}}));
+    assert(!isValidEvent({2, EventType::Cancel, 101, {}, {}, {}, 0}));
+
+    // Modify requires both fields. The book decides whether their values are acceptable.
+    assert(isValidEvent({3, EventType::Modify, 101, {}, {}, 0, 0}));
+    assert(isValidEvent({3, EventType::Modify, 101, {}, {}, 0, 10}));
+    assert(!isValidEvent({3, EventType::Modify, 101, {}, {}, 15000, {}}));
+    assert(!isValidEvent({3, EventType::Modify, 101, {}, {}, {}, 0}));
+    assert(!isValidEvent({3, EventType::Modify, 101, Side::Buy, {}, 15000, 10}));
+    assert(!isValidEvent({3, EventType::Modify, 101, {}, OrderType::Limit, 15000, 10}));
+}
+
 int main() {
+    testEventValidation();
     testOrder();
     testQuantityReductions();
     testOrderBook();

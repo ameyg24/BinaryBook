@@ -4,9 +4,9 @@
 // #include <cstddef>
 #include <optional>
 enum class EventType {
-    ADD,
-    CANCEL,
-    MODIFY
+    Add,
+    Cancel,
+    Modify
 };
 
 struct Event {
@@ -18,3 +18,5 @@ struct Event {
     std::optional<int> priceCents;
     std::optional<int> quantity;
 };
+
+bool isValidEvent(const Event& event);
