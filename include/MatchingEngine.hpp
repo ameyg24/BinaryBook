@@ -5,8 +5,8 @@
 #include "OrderBook.hpp"
 #include "Event.hpp"
 struct EventResult {
-    std::uint64_t sequenceNumber_;
-    bool accepted_;
+    std::uint64_t sequenceNumber;
+    bool accepted;
     std::vector<Trade> trades;
 };
 

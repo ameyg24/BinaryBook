@@ -1,4 +1,5 @@
 #include "Event.hpp"
+#include "MatchingEngine.hpp"
 #include "Order.hpp"
 #include "OrderBook.hpp"
 #include <cassert>
@@ -319,7 +320,23 @@ void testEventValidation() {
     assert(!isValidEvent({3, EventType::Modify, 101, {}, OrderType::Limit, 15000, 10}));
 }
 
+void testEventDispatch() {
+    MatchingEngine engine;
+    const auto bid = engine.processEvent({1, EventType::Add, 101, Side::Buy, OrderType::Limit, 15000, 10});
+    assert(bid.sequenceNumber == 1 && bid.accepted && bid.trades.empty());
+    const auto ask = engine.processEvent({2, EventType::Add, 102, Side::Sell, OrderType::Limit, 15005, 5});
+    assert(ask.accepted && ask.trades.empty());
+    const auto cross = engine.processEvent({3, EventType::Modify, 101, {}, {}, 15005, 10});
+    assert(cross.sequenceNumber == 3 && cross.accepted && cross.trades.size() == 1);
+    assert(cross.trades.front().quantity == 5 && cross.trades.front().priceCents == 15005);
+    const auto cancel = engine.processEvent({4, EventType::Cancel, 101, {}, {}, {}, {}});
+    assert(cancel.sequenceNumber == 4 && cancel.accepted && cancel.trades.empty());
+    const auto retry = engine.processEvent({5, EventType::Cancel, 101, {}, {}, {}, {}});
+    assert(!retry.accepted && retry.trades.empty());
+}
+
 int main() {
+    testEventDispatch();
     testEventValidation();
     testOrder();
     testQuantityReductions();
