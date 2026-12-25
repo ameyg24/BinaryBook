@@ -50,9 +50,9 @@ std::vector<Trade> OrderBook::matchOrder(Order order) {
         while (order.getRemainingQuantity() > 0 && !oppositeBook.empty()) {
             if (!isMarket) {
                 if (order.getSide() == Side::Buy) {
-                    if (oppositeBook.empty() || oppositeBook.begin()->first > order.getPriceCents()) break;
+                    if (oppositeBook.begin()->first > order.getPriceCents()) break;
                 } else {
-                    if (oppositeBook.empty() || oppositeBook.begin()->first < order.getPriceCents()) break;
+                    if (oppositeBook.begin()->first < order.getPriceCents()) break;
                 }
             }
             auto best_option = oppositeBook.begin();
@@ -88,4 +88,20 @@ std::vector<Trade> OrderBook::matchOrder(Order order) {
     }
 
     return trades;
+};
+
+bool OrderBook::cancelOrder(int orderId) {
+    if (!orderLookup_.contains(orderId)) return false;
+    auto iterator = orderLookup_[orderId];
+    auto side = iterator->getSide();
+    auto price = iterator->getPriceCents();
+    if (side == Side::Buy) {
+        bids_[price].erase(iterator);
+        if (bids_[price].empty()) bids_.erase(price);
+    } else {
+        asks_[price].erase(iterator);
+        if (asks_[price].empty()) asks_.erase(price);
+    }
+    orderLookup_.erase(orderId);
+    return true;
 };

@@ -180,11 +180,46 @@ void testMarketOrders(Side incoming) {
     }
 }
 
+void testCancellation(Side resting) {
+    OrderBook book;
+    const bool bids = resting == Side::Buy;
+    const Side incoming = bids ? Side::Sell : Side::Buy;
+    const int nextPrice = bids ? 14995 : 15005;
+    book.addOrder({101, resting, OrderType::Limit, 15000, 10});
+    book.addOrder({102, resting, OrderType::Limit, 15000, 10});
+    book.addOrder({103, resting, OrderType::Limit, 15000, 10});
+    book.addOrder({104, resting, OrderType::Limit, nextPrice, 10});
+
+    const bool unknown = book.cancelOrder(999);
+    const bool cancelled = book.cancelOrder(102);
+    const bool repeated = book.cancelOrder(102);
+    assert(!unknown && cancelled && !repeated);
+    assert(book.getOrderCount() == 3);
+
+    const auto trades = book.matchOrder({105, incoming, OrderType::Market, 0, 15});
+    assert(trades.size() == 2);
+    assert((bids ? trades[0].buyerOrderId : trades[0].sellerOrderId) == 101);
+    assert((bids ? trades[1].buyerOrderId : trades[1].sellerOrderId) == 103);
+    assert(trades[0].quantity == 10 && trades[1].quantity == 5);
+
+    const bool filled = book.cancelOrder(101);
+    const bool partial = book.cancelOrder(103);
+    assert(!filled && partial);
+    assert(book.getOrderCount() == 1);
+    assert((bids ? book.getBestBid() : book.getBestAsk()) == nextPrice);
+
+    const bool last = book.cancelOrder(104);
+    assert(last && book.getOrderCount() == 0);
+    assert(!book.getBestBid() && !book.getBestAsk());
+}
+
 int main() {
     testOrder();
     testOrderBook();
     testTradeParticipants();
     testMarketOrders(Side::Buy);
     testMarketOrders(Side::Sell);
+    testCancellation(Side::Buy);
+    testCancellation(Side::Sell);
     return 0;
 }

@@ -20,5 +20,6 @@ public:
     std::optional<int> getBestAsk() const;
     std::size_t getOrderCount() const;
     std::vector<Trade> matchOrder(Order order);
+    bool cancelOrder(int orderId);
 };
 
