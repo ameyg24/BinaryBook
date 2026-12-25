@@ -10,7 +10,7 @@
 #include <cstddef>
 #include "Order.hpp"
 
-struct ModifyResult {
+struct OrderResult {
     bool accepted;
     std::vector<Trade> trades;
 };
@@ -24,8 +24,8 @@ public:
     std::optional<int> getBestBid() const;
     std::optional<int> getBestAsk() const;
     std::size_t getOrderCount() const;
-    std::vector<Trade> matchOrder(Order order);
+    OrderResult matchOrder(Order order);
     bool cancelOrder(int orderId);
-    ModifyResult modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity);
+    OrderResult modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity);
 };
 

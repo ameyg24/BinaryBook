@@ -42,10 +42,11 @@ bool OrderBook::addOrder(Order order) {
     return true;
 };
 
-std::vector<Trade> OrderBook::matchOrder(Order order) {
-    std::vector<Trade> trades;
+OrderResult OrderBook::matchOrder(Order order) {
+    OrderResult res{false, {}};
     bool isMarket = (order.getOrderType() == OrderType::Market);
-    if (orderLookup_.contains(order.getOrderId())) return trades;
+    if (orderLookup_.contains(order.getOrderId())) return res;
+    res.accepted = true;
     auto match = [&] (auto& oppositeBook) {
         while (order.getRemainingQuantity() > 0 && !oppositeBook.empty()) {
             if (!isMarket) {
@@ -67,7 +68,7 @@ std::vector<Trade> OrderBook::matchOrder(Order order) {
             int buyer_id = order.getSide() == Side::Buy ? order.getOrderId() : restingOrder.getOrderId();
             int seller_id = order.getSide() == Side::Sell ? order.getOrderId() : restingOrder.getOrderId();
             Trade trade(buyer_id, seller_id, price, trade_quantity);
-            trades.push_back(trade);
+            res.trades.push_back(trade);
 
             if (restingOrder.isFilled()) {
                 orderLookup_.erase(restingOrder.getOrderId());
@@ -87,7 +88,7 @@ std::vector<Trade> OrderBook::matchOrder(Order order) {
         addOrder(order);
     }
 
-    return trades;
+    return res;
 };
 
 bool OrderBook::cancelOrder(int orderId) {
@@ -106,8 +107,8 @@ bool OrderBook::cancelOrder(int orderId) {
     return true;
 };
 
-ModifyResult OrderBook::modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity) {
-    ModifyResult res{false, {}};
+OrderResult OrderBook::modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity) {
+    OrderResult res{false, {}};
     auto it = orderLookup_.find(orderId);
     if (it == orderLookup_.end() || newRemainingQuantity < 0) return res;
     if (newRemainingQuantity == 0) {
@@ -130,8 +131,6 @@ ModifyResult OrderBook::modifyOrder(int orderId, int newPriceCents, int newRemai
     }
     Order new_order(orderId, orderIt->getSide(), orderIt->getOrderType(), newPriceCents, newRemainingQuantity);
     cancelOrder(orderId);
-    res.accepted = true;
-    res.trades = matchOrder(new_order);
-    return res;
+    return matchOrder(new_order);
 
 };

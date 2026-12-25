@@ -169,7 +169,8 @@ void testTradeParticipants() {
         const bool added = book.addOrder(incomingBuy ? sell : buy);
         assert(added);
 
-        const auto trades = book.matchOrder(incomingBuy ? buy : sell);
+        const auto [accepted, trades] = book.matchOrder(incomingBuy ? buy : sell);
+        assert(accepted);
         assert(trades.size() == 1);
         assert(trades.front().buyerOrderId == 105);
         assert(trades.front().sellerOrderId == 101);
@@ -180,10 +181,25 @@ void testTradeParticipants() {
     }
 }
 
+void testMatchAcceptance() {
+    OrderBook book;
+    const auto resting = book.matchOrder({101, Side::Buy, OrderType::Limit, 15000, 10});
+    assert(resting.accepted && resting.trades.empty());
+
+    const auto duplicate = book.matchOrder({101, Side::Sell, OrderType::Market, 0, 10});
+    assert(!duplicate.accepted && duplicate.trades.empty());
+    assert(book.getOrderCount() == 1 && book.getBestBid() == 15000);
+
+    const auto fill = book.matchOrder({102, Side::Sell, OrderType::Market, 0, 10});
+    assert(fill.accepted && fill.trades.size() == 1);
+    assert(fill.trades.front().buyerOrderId == 101 && fill.trades.front().quantity == 10);
+    assert(book.getOrderCount() == 0);
+}
+
 void testMarketOrders(Side incoming) {
     OrderBook empty;
     const auto noTrades = empty.matchOrder({104, incoming, OrderType::Market, 0, 400});
-    assert(noTrades.empty());
+    assert(noTrades.accepted && noTrades.trades.empty());
     assert(empty.getOrderCount() == 0);
     assert(!empty.getBestBid() && !empty.getBestAsk());
 
@@ -195,7 +211,8 @@ void testMarketOrders(Side incoming) {
         book.addOrder({101, resting, OrderType::Limit, 15000, 100});
         book.addOrder({102, resting, OrderType::Limit, 15000 + priceStep, 50});
 
-        const auto trades = book.matchOrder({104, incoming, OrderType::Market, 0, quantity});
+        const auto [accepted, trades] = book.matchOrder({104, incoming, OrderType::Market, 0, quantity});
+        assert(accepted);
         assert(trades.size() == 3);
         assert(trades[0].priceCents == 15000 && trades[0].quantity == 100);
         assert(trades[1].priceCents == 15000 + priceStep && trades[1].quantity == 50);
@@ -221,7 +238,8 @@ void testCancellation(Side resting) {
     assert(!unknown && cancelled && !repeated);
     assert(book.getOrderCount() == 3);
 
-    const auto trades = book.matchOrder({105, incoming, OrderType::Market, 0, 15});
+    const auto [accepted, trades] = book.matchOrder({105, incoming, OrderType::Market, 0, 15});
+    assert(accepted);
     assert(trades.size() == 2);
     assert((bids ? trades[0].buyerOrderId : trades[0].sellerOrderId) == 101);
     assert((bids ? trades[1].buyerOrderId : trades[1].sellerOrderId) == 103);
@@ -246,7 +264,8 @@ void testModificationPriority() {
         const auto result = book.modifyOrder(101, 15000, quantity);
         assert(result.accepted && result.trades.empty());
 
-        const auto trades = book.matchOrder({103, Side::Sell, OrderType::Market, 0, 300});
+        const auto [accepted, trades] = book.matchOrder({103, Side::Sell, OrderType::Market, 0, 300});
+        assert(accepted);
         assert(trades.size() == 2);
         const int modifiedIndex = quantity > 100 ? 1 : 0;
         assert(trades[modifiedIndex].buyerOrderId == 101);
@@ -306,6 +325,7 @@ int main() {
     testQuantityReductions();
     testOrderBook();
     testTradeParticipants();
+    testMatchAcceptance();
     testMarketOrders(Side::Buy);
     testMarketOrders(Side::Sell);
     testCancellation(Side::Buy);
