@@ -1,0 +1,1 @@
+snapshot=128 updates=10000 udp_applied=9724 tcp_recovered=276 stale_ignored=443 verified_images=10001 mismatches=0

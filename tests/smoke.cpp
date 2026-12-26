@@ -347,7 +347,25 @@ void testSequencing() {
     assert(engine.book().getOrderCount() == 0);
 }
 
+void testBurstReuse() {
+    OrderBook book;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int id = 5000; id > 0; --id) {
+            auto result = book.matchOrder({id, Side::Buy, OrderType::Limit, 10, 1});
+            assert(result.accepted && result.trades.empty());
+        }
+        auto sweep = book.matchOrder({5001, Side::Sell, OrderType::Market, 0, 5001});
+        assert(sweep.accepted && sweep.trades.size() == 5000);
+        for (int i = 0; i < 5000; ++i) {
+            assert(sweep.trades[i].buyerOrderId == 5000-i);
+            assert(sweep.trades[i].quantity == 1);
+        }
+        assert(book.getOrderCount() == 0 && !book.getBestBid());
+    }
+}
+
 int main() {
+    testBurstReuse();
     testSequencing();
     testEventDispatch();
     testEventValidation();

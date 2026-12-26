@@ -1,0 +1,24 @@
+name: C++ checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        config: [release, sanitizers]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure release
+        if: matrix.config == 'release'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Configure ASan and UBSan
+        if: matrix.config == 'sanitizers'
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --timeout 60 --output-on-failure

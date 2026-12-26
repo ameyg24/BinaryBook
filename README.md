@@ -1,34 +1,71 @@
 # BinaryBook
 
-Single-instrument C++20 order book exercise. The starter only checks the toolchain.
+A single-instrument C++20 matching engine with deterministic replay and a loopback market data simulator. Orders compete on price, then arrival order. A separate subscriber rebuilds market depth from sequenced updates and repairs gaps over TCP.
 
-## Setup
+**14.03 million events/s** on a single Apple M4 thread in a 10-million-event synthetic replay. A clean rebuild measured **13.92 million events/s**. Both are medians of five runs. These figures measure the in-memory engine. CSV parsing, market data publication and networking are separate.
 
-Extract the entire folder into a new location. In Terminal, change into this folder and run
-`bash setup-mac.sh`. This checks Apple Command Line Tools, installs missing CMake
-and VS Code via Homebrew if available, prefers an existing editor, initializes local Git,
-runs the checks and opens the project. If a manual install opens, complete it and rerun.
-For a private GitHub repository, run `bash setup-mac.sh --github` before editing.
-This option publishes the initial commit under ameyg24. Sign in to GitHub CLI if prompted.
+[Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp)
 
-On Linux run `bash check.sh` with CMake 3.20+ and a C++20 compiler.
-For macOS with CMake.app only, rerun setup for checks or add
-`/Applications/CMake.app/Contents/bin` to PATH.
+## Run locally
 
-## First exercise
+Use a C++20 compiler, CMake 3.20+ and Bash on macOS or Linux. Python 3 is only needed for the benchmark comparison report.
 
-1. Declare Side, OrderType and Order in include/Order.hpp. Use integer cents for price.
-2. Implement the constructor and fill operation in src/Order.cpp. Decide how to reject invalid requests.
-3. Replace the arithmetic smoke check in tests/smoke.cpp with checks against your real Order class.
-4. Run `bash check.sh` after each change. In VS Code, use CMake Tools to select Clang and debug book_tests.
+```sh
+bash check.sh
+./build/BinaryBook examples/orders.csv
+./build/feed_demo
+```
 
-| Scenario | Expected state |
+The sample has two sellers at 15000 cents. An incoming buy fills both in FIFO order, sweeps the next level and rests 50 shares. Repricing another seller executes the remaining 50. The final market sell finds no liquidity.
+
+```text
+events=8 accepted=8 trades=4 resting=0
+```
+
+## Processing rules
+
+| Input | Behaviour |
 | --- | --- |
-| Create a buy limit for 100 at 15000 cents | 100 remaining, neither partial nor filled |
-| Fill 40 | 60 remaining, partially filled |
-| Attempt to fill 61, zero or a negative quantity | Each rejected, still 60 remaining |
-| Fill 60 | Filled, 0 remaining, original quantity still 100 |
-| Attempt another fill | Rejected, no mutation |
-| Invalid initial quantity or nonpositive limit price | Construction rejected |
+| Limit | Trade at each resting order's price while the limit permits it. Rest the remainder. |
+| Market | Consume available liquidity. Discard any remainder. |
+| Modify | Set the new remaining quantity. A same-price reduction retains priority. An increase moves to the back. Repricing resubmits and may trade. Zero cancels. |
+| Cancel | Remove the active ID. Reject an unknown ID. |
+| Sequence | Start at 1. Each in-order request consumes its number even on rejection. Ignore duplicates and gaps without advancing. The caller must resubmit after filling a gap. |
 
-Keep ID stable and state private. Save matching, networking and profiling for later.
+The engine returns the input sequence number, acceptance and ordered executions. An accepted request can produce zero executions. IDs must be unique among active orders. A replacement starts a new quantity record with the same ID.
+
+### CSV format
+
+Use seven unquoted fields with no spaces, integer cents and whole shares. Use 0 as the market price. Leave unused fields empty. Modify requires both numeric fields, even for a cancellation. See [orders.csv](examples/orders.csv).
+
+```csv
+sequence,action,id,side,type,price,quantity
+1,ADD,101,BUY,LIMIT,15000,100
+2,MODIFY,101,,,15000,40
+3,CANCEL,101,,,,
+```
+
+The CLI stops at a malformed CSV row or sequence discontinuity. It reports an engine rejection and continues on a well-parsed but invalid command.
+
+## Internals
+
+- One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Direct insertion is private. Best quotes are constant time. Resting and cancellation take O(log P) price lookup for P levels with average constant-time ID lookup. A sweep also visits each matched order.
+- Up to 4,096 detached nodes are cached. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
+- The test model uses sorted vectors and linear searches. It checks ordered trades, acceptance, book size, prices and FIFO state. Tests cover invalid inputs, retries, partial fills, cancellations and repeated 5,000-order sweeps.
+- The POSIX feed demo builds a journal from one engine, then runs a publisher and a subscriber on separate threads in one process. A TCP snapshot initializes the subscriber. UDP increments replace absolute quantities by side and price, with zero deleting a level. The subscriber requests missing sequences over TCP and ignores stale packets. One batch of 16 updates is in flight. A known batch boundary and receive timeout expose tail loss.
+
+The feed is a bounded local simulation with precomputed history and a full depth oracle. It does not expose an order gateway, durable storage or live trading connectivity.
+
+## Reproduce the measurements
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --parallel
+ctest --test-dir build-release --output-on-failure
+./build-release/book_bench 10000000 5 42 128
+./build-release/book_allocations
+python3 bench/report.py
+bash bench/compare.sh 4d032be c1ee4b6
+```
+
+The benchmark arguments are event count, repetitions, seed and target order count. Set repetitions to zero for verification only. The comparison script needs full git history and writes fresh builds and raw files to a temporary directory.
