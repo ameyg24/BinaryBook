@@ -20,46 +20,10 @@ Order::Order(int orderId, Side side, OrderType orderType, int priceCents, int or
     }
 }
 
-int Order::getOrderId() const {
-    return orderId_;
-}
-
-Side Order::getSide() const {
-    return side_;
-}
-
-OrderType Order::getOrderType() const {
-    return orderType_;
-}
-
-int Order::getFilledQuantity() const {
-    return filledQuantity_;
-}
-
 bool Order::reduceQuantity(int newRemainingQuantity) {
     if (newRemainingQuantity >= remainingQuantity_ || newRemainingQuantity <= 0) return false;
     remainingQuantity_ = newRemainingQuantity;
     return true;
-}
-
-int Order::getPriceCents() const {
-    return priceCents_;
-}
-
-int Order::getOriginalQuantity() const {
-    return originalQuantity_;
-}
-    
-int Order::getRemainingQuantity() const {
-    return remainingQuantity_;
-}
-
-bool Order::isFilled() const {
-    return remainingQuantity_ == 0;
-}
-
-bool Order::isPartiallyFilled() const {
-    return (filledQuantity_ > 0 && remainingQuantity_ > 0);
 }
 
 bool Order::fill(int quantity) {

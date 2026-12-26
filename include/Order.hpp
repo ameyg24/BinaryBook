@@ -1,5 +1,4 @@
 #pragma once
-// #include <string>
 
 enum class Side {
     Buy,
@@ -23,15 +22,15 @@ private:
 
 public:
     Order(int orderId, Side side, OrderType orderType, int priceCents, int originalQuantity);
-    int getOrderId() const; // const here to ensure this function does not modify any existing variables
-    Side getSide() const;
-    OrderType getOrderType() const;
-    int getFilledQuantity() const;
+    int getOrderId() const { return orderId_; }
+    Side getSide() const { return side_; }
+    OrderType getOrderType() const { return orderType_; }
+    int getFilledQuantity() const { return filledQuantity_; }
     bool reduceQuantity(int newRemainingQuantity);
-    int getPriceCents() const;
-    int getOriginalQuantity() const;
-    int getRemainingQuantity() const;
-    bool isFilled() const;
-    bool isPartiallyFilled() const;
+    int getPriceCents() const { return priceCents_; }
+    int getOriginalQuantity() const { return originalQuantity_; }
+    int getRemainingQuantity() const { return remainingQuantity_; }
+    bool isFilled() const { return remainingQuantity_ == 0; }
+    bool isPartiallyFilled() const { return (filledQuantity_ > 0 && remainingQuantity_ > 0); }
     bool fill(int quantity);
 };

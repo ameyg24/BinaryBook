@@ -1,3 +1,4 @@
+#include "Summary.hpp"
 #include "Replay.hpp"
 #include <algorithm>
 #include <chrono>
@@ -8,33 +9,23 @@
 using Clock = std::chrono::steady_clock;
 using Ns = std::chrono::nanoseconds;
 using Events = std::vector<Event>;
-struct Summary {
-    std::uint64_t accepted{}, trades{}, volume{}, digest{14695981039346656037ULL};
-    void mix(std::uint64_t x) { digest = (digest ^ x) * 1099511628211ULL; }
-    void consume(const EventResult& r) {
-        accepted += r.accepted;
-        trades += r.trades.size();
-        mix(r.sequenceNumber);
-        mix(r.accepted);
-        mix(r.trades.size());
-        for (auto& t : r.trades) {
-            volume += t.quantity;
-            mix(t.buyerOrderId); mix(t.sellerOrderId); mix(t.priceCents); mix(t.quantity);
-        }
-    }
-    bool operator==(const Summary&) const = default;
-};
-
 template<bool timed>
 Summary run(const Events& events, std::size_t count, std::vector<std::int64_t>& samples,
             std::int64_t& elapsed) {
     MatchingEngine engine;
     Summary sum;
+#ifdef BINARYBOOK_REUSE
+    EventResult result{};
+#endif
     auto begin = Clock::now();
     for (std::size_t i = 0; i < count; ++i) {
         Clock::time_point t;
         if constexpr (timed) t = Clock::now();
+#ifdef BINARYBOOK_REUSE
+        engine.processEventInto(events[i], result);
+#else
         auto result = engine.processEvent(events[i]);
+#endif
         if constexpr (timed) samples[i] = std::chrono::duration_cast<Ns>(Clock::now()-t).count();
         sum.consume(result);
     }

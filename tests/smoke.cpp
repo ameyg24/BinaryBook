@@ -364,7 +364,27 @@ void testBurstReuse() {
     }
 }
 
+void testResultReuse() {
+    MatchingEngine engine;
+    EventResult out{};
+    auto send = [&](Event event, bool accepted, std::size_t trades) {
+        engine.processEventInto(event, out);
+        assert(out.sequenceNumber == event.sequenceNumber && out.accepted == accepted);
+        assert(out.trades.size() == trades);
+    };
+    send({1, EventType::Add, 1, Side::Buy, OrderType::Limit, 100, 3}, true, 0);
+    send({2, EventType::Add, 2, Side::Sell, OrderType::Limit, 101, 4}, true, 0);
+    send({3, EventType::Modify, 2, {}, {}, 100, 4}, true, 1);
+    auto previous = out;
+    send({3, EventType::Cancel, 2, {}, {}, {}, {}}, false, 0);
+    send({4, EventType::Add, 2, Side::Buy, OrderType::Limit, 50, 1}, false, 0);
+    send({5, EventType::Add, 1, Side::Buy, OrderType::Market, 0, 1}, true, 1);
+    send({6, EventType::Modify, 2, {}, {}, 10, {}}, false, 0);
+    assert(previous.trades.front().quantity == 3 && engine.book().getOrderCount() == 0);
+}
+
 int main() {
+    testResultReuse();
     testBurstReuse();
     testSequencing();
     testEventDispatch();

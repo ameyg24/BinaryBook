@@ -4,11 +4,13 @@ A single-instrument C++20 matching engine with deterministic replay and a loopba
 
 | Experiment | Baseline | Result |
 | --- | ---: | ---: |
-| [Single-threaded matching](results/README.md), 10M synthetic events on Apple M4 | 11.40M events/s | **14.03M events/s (+23.0%)** |
-| [Allocation calls](results/README.md#what-changed), 1M events | 1,955,245 | **1,278,742 (−34.6%)** |
+| [Single-threaded matching](results/dispatch/), 10M synthetic events on Apple M4 | 13.74M events/s | **20.93M events/s (+52.3%)** |
+| [p99 dispatch time](results/dispatch/), same workload | 291 ns | **125 ns** |
+| [Scalar allocation calls](results/dispatch/#allocation-counts), 1M events from empty | 1,278,742 | **350 (−99.97%)** |
+| [Two-thread replay](results/dispatch/#two-thread-replay), mutex vs SPSC | 4.52M events/s | **18.46M events/s (4.08×)** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
-Matching throughput measures in-memory dispatch. Separate loopback tests verify the reconstructed depth after every update. The [latency profile](results/README.md#latency-by-event-and-trade-count) breaks down p99 by operation and number of executions.
+Matching throughput measures in-memory dispatch with reusable result storage. The return-by-value API reached 18.02M events/s. Separate loopback tests verify the reconstructed depth after every update. An earlier [latency profile](results/README.md#latency-by-event-and-trade-count) breaks down p99 by operation and number of executions.
 
 [Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp)
 
@@ -57,7 +59,9 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 ## Internals
 
 - One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Direct insertion is private. Best quotes are constant time. Resting and cancellation take O(log P) price lookup for P levels with average constant-time ID lookup. A sweep also visits each matched order.
-- Up to 4,096 detached nodes are cached. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
+- The book caches up to 4,096 detached order and ID pairs and 4,096 empty price nodes per side. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
+- Call `processEvent` for an independently owned result or `processEventInto` to reuse a caller-owned trade vector. Consume or copy trades before reusing the same buffer.
+- The [two-thread replay](bench/pipeline.cpp) hands off events over a bounded [single-producer, single-consumer queue](include/EventRing.hpp). Only the consumer mutates the book. A full queue makes the producer retry. The default CLI still dispatches directly.
 - The test model uses sorted vectors and linear searches. It checks ordered trades, acceptance, book size, prices and FIFO state. Tests cover invalid inputs, retries, partial fills, cancellations and repeated 5,000-order sweeps.
 - The POSIX feed demo builds a journal from one engine, then runs a publisher and a subscriber on separate threads in one process. A TCP snapshot initializes the subscriber. UDP increments replace absolute quantities by side and price, with zero deleting a level. The [subscriber](net/Recovery.hpp) applies contiguous updates immediately and buffers out-of-order arrivals within a 16-update batch. On the final sequence or an idle timeout, it requests each missing range over TCP. Tests cover all 65,536 loss patterns for one ordered batch and targeted cases with duplication and reordering.
 
@@ -70,11 +74,14 @@ cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release --parallel
 ctest --test-dir build-release --output-on-failure
 ./build-release/book_bench 10000000 5 42 128
-./build-release/book_allocations
-python3 bench/report.py
+./build-release/book_reuse 10000000 5 42 128
+./build-release/book_allocations --reuse
+./build-release/book_allocations --primed
+./build-release/book_pipeline 1000000
+python3 bench/report.py results/dispatch reuse
 python3 bench/profile_report.py
 python3 bench/recovery.py > build-release/recovery.csv
-bash bench/compare.sh 4d032be c1ee4b6
+bash bench/compare.sh d826a9c HEAD
 bash bench/profile.sh 4d032be c1ee4b6
 ```
 

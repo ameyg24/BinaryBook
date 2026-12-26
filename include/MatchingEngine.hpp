@@ -17,5 +17,7 @@ private:
 public:
     const OrderBook& book() const { return orderBook_; }
     std::uint64_t lastSequence() const { return lastSequence_; }
+    // Reuse caller-owned trade storage. Each dispatch replaces the previous result.
+    void processEventInto(const Event& event, EventResult& result);
     EventResult processEvent(const Event& event);
 };

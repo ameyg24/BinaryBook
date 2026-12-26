@@ -22,4 +22,13 @@ done
 for name in optimized baseline; do
     "$out/$name/build/book_bench" 1000000 5 917 1024 > "$out/deep_$name.csv"
 done
+if [[ -x "$out/optimized/build/book_reuse" ]]; then
+    bin="$out/optimized/build"
+    "$bin/book_reuse" 10000000 5 42 128 > "$out/reuse.csv"
+    "$bin/book_reuse" 1000000 5 917 1024 > "$out/deep_reuse.csv"
+    "$bin/book_allocations" --reuse > "$out/reuse_alloc.csv"
+    "$bin/book_allocations" --primed > "$out/primed_alloc.csv" 2> "$out/priming.txt"
+    "$bin/book_pipeline" 1000000 > "$out/pipeline.csv"
+    python3 bench/report.py "$out" reuse
+fi
 python3 bench/report.py "$out"

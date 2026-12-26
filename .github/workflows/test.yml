@@ -23,3 +23,15 @@ jobs:
           -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --timeout 60 --output-on-failure
+
+  thread-sanitizer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+      - run: cmake --build build --target ring_tests book_pipeline --parallel 2
+      - run: ctest --test-dir build --timeout 60 -R 'spsc_ring|pipeline_equality' --output-on-failure

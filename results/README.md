@@ -1,5 +1,7 @@
 # Benchmark notes
 
+See [reusable dispatch and two-thread measurements](dispatch/) for the latest engine. The earlier comparisons below retain their original inputs and revisions.
+
 Single-threaded in-memory synthetic replay, Apple M4 MacBook Air (10 CPU cores, 24 GiB), macOS 27.0 arm64, Apple Clang 17.0.0, CMake 4.1 Release, C++20, -O3 -DNDEBUG. No core pinning or frequency control. A run starts with an empty book. Both versions include event validation and sequence enforcement.
 
 | Workload | Revision | Median M events/s | p50 | p99 | p99.9 |

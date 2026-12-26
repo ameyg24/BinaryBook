@@ -107,12 +107,17 @@ std::vector<Event> generateEvents(std::size_t count, std::uint32_t seed, std::si
 void verifyReplay(const std::vector<Event>& events, bool exhaustive) {
     Reference ref;
     MatchingEngine engine;
+    MatchingEngine streaming;
+    EventResult reused{};
     for (const auto& e : events) {
         auto expected = ref.apply(e);
         auto got = engine.processEvent(e);
+        streaming.processEventInto(e, reused);
         auto require = [&](bool ok) {
             if (!ok) throw std::runtime_error("replay mismatch at " + std::to_string(e.sequenceNumber));
         };
+        require(reused.accepted == got.accepted && reused.sequenceNumber == got.sequenceNumber &&
+                reused.trades == got.trades && streaming.book().getOrderCount() == ref.size());
         require(got.accepted == expected.accepted && got.sequenceNumber == e.sequenceNumber &&
                 got.trades == expected.trades && engine.book().getOrderCount() == ref.size());
         int remaining = e.quantity.value_or(0);
@@ -124,7 +129,7 @@ void verifyReplay(const std::vector<Event>& events, bool exhaustive) {
         require(!bid || !ask || *bid < *ask);
         if (exhaustive || e.sequenceNumber % 4096 == 0 || &e == &events.back()) {
             auto state = engine.book().snapshot();
-            require(state.size() == ref.size());
+            require(state.size() == ref.size() && streaming.book().snapshot() == state);
             for (std::size_t i = 0; i < state.size(); ++i)
                 require(state[i].remaining > 0 && state[i] == ref.at(i));
         }

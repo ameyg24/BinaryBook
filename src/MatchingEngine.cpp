@@ -1,30 +1,30 @@
 #include "MatchingEngine.hpp"
-#include "OrderBook.hpp"
-#include <utility>
+
 EventResult MatchingEngine::processEvent(const Event& event) {
-    EventResult event_res{event.sequenceNumber, false, {}};
-    // Consume a sequenced rejection, but never skip a gap or reapply a retry.
-    if (event.sequenceNumber == 0 || event.sequenceNumber != lastSequence_ + 1) return event_res;
+    EventResult result{};
+    processEventInto(event, result);
+    return result;
+}
+
+void MatchingEngine::processEventInto(const Event& event, EventResult& result) {
+    result.sequenceNumber = event.sequenceNumber;
+    result.accepted = false;
+    result.trades.clear();
+    if (event.sequenceNumber == 0 || event.sequenceNumber != lastSequence_ + 1) return;
     lastSequence_ = event.sequenceNumber;
-    if (!isValidEvent(event)) return event_res;
-    switch(event.eventType) {
-        case EventType::Add: {
-            Order order(event.orderId, *event.side, *event.orderType, *event.priceCents, *event.quantity);
-            auto [accepted, trades] = orderBook_.matchOrder(order);
-            event_res.accepted = accepted;
-            event_res.trades = std::move(trades);
+    if (!isValidEvent(event)) return;
+    switch (event.eventType) {
+        case EventType::Add:
+            result.accepted = orderBook_.matchInto(
+                Order(event.orderId, *event.side, *event.orderType, *event.priceCents, *event.quantity),
+                result.trades);
             break;
-        }
-        case EventType::Cancel: {
-            event_res.accepted = orderBook_.cancelOrder(event.orderId);
+        case EventType::Cancel:
+            result.accepted = orderBook_.cancelOrder(event.orderId);
             break;
-        }
-        case EventType::Modify: {
-            auto [accepted, trades] = orderBook_.modifyOrder(event.orderId, *event.priceCents, *event.quantity);
-            event_res.accepted = accepted;
-            event_res.trades = std::move(trades);
+        case EventType::Modify:
+            result.accepted = orderBook_.modifyInto(
+                event.orderId, *event.priceCents, *event.quantity, result.trades);
             break;
-        }
     }
-    return event_res;
-};
+}
