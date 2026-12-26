@@ -16,7 +16,7 @@ std::size_t OrderBook::getOrderCount() const {
     return orderLookup_.size();
 };
 
-bool OrderBook::addOrder(Order order) {
+bool OrderBook::restOrder(Order order) {
     // reject duplicate orderids
     int orderid_ = order.getOrderId();
     if (orderLookup_.contains(orderid_)) {
@@ -45,7 +45,7 @@ bool OrderBook::addOrder(Order order) {
 OrderResult OrderBook::matchOrder(Order order) {
     OrderResult res{false, {}};
     bool isMarket = (order.getOrderType() == OrderType::Market);
-    if (orderLookup_.contains(order.getOrderId())) return res;
+    if (order.isFilled() || orderLookup_.contains(order.getOrderId())) return res;
     res.accepted = true;
     auto match = [&] (auto& oppositeBook) {
         while (order.getRemainingQuantity() > 0 && !oppositeBook.empty()) {
@@ -85,7 +85,7 @@ OrderResult OrderBook::matchOrder(Order order) {
         match(bids_);
     }
     if (!order.isFilled() && !isMarket) {
-        addOrder(order);
+        restOrder(order);
     }
 
     return res;
@@ -134,3 +134,18 @@ OrderResult OrderBook::modifyOrder(int orderId, int newPriceCents, int newRemain
     return matchOrder(new_order);
 
 };
+
+std::vector<RestingOrder> OrderBook::snapshot() const {
+    std::vector<RestingOrder> out;
+    out.reserve(orderLookup_.size());
+    auto append = [&](const auto& levels, Side side) {
+        for (const auto& [price, queue] : levels) {
+            for (const auto& order : queue) {
+                out.push_back({order.getOrderId(), side, price, order.getRemainingQuantity()});
+            }
+        }
+    };
+    append(bids_, Side::Buy);
+    append(asks_, Side::Sell);
+    return out;
+}

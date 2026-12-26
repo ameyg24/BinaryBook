@@ -101,59 +101,52 @@ void testOrderBook() {
     assert(orderbook.getOrderCount() == 0);
 
     Order order101(101, Side::Buy, OrderType::Limit, 15000, 100);
-    bool order101_check = orderbook.addOrder(order101);
+    bool order101_check = orderbook.matchOrder(order101).accepted;
     assert(order101_check == true);
     assert(orderbook.getBestBid() == 15000);
     assert(orderbook.getBestAsk() == std::nullopt);
     assert(orderbook.getOrderCount() == 1);
 
     Order order102(102, Side::Buy, OrderType::Limit, 15005, 50);
-    bool order102_check = orderbook.addOrder(order102);
+    bool order102_check = orderbook.matchOrder(order102).accepted;
     assert(order102_check == true);
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == std::nullopt);
     assert(orderbook.getOrderCount() == 2);
 
     Order order103(103, Side::Sell, OrderType::Limit, 15020, 75);
-    bool order103_check = orderbook.addOrder(order103);
+    bool order103_check = orderbook.matchOrder(order103).accepted;
     assert(order103_check == true);
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == 15020);
     assert(orderbook.getOrderCount() == 3);
 
     Order order104(104, Side::Sell, OrderType::Limit, 15010, 25);
-    bool order104_check = orderbook.addOrder(order104);
+    bool order104_check = orderbook.matchOrder(order104).accepted;
     assert(order104_check == true);
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == 15010);
     assert(orderbook.getOrderCount() == 4);
 
     Order order105(105, Side::Buy, OrderType::Limit, 15005, 30);
-    bool order105_check = orderbook.addOrder(order105);
+    bool order105_check = orderbook.matchOrder(order105).accepted;
     assert(order105_check == true);
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == 15010);
     assert(orderbook.getOrderCount() == 5);
 
     Order order101_duplicate(101, Side::Buy, OrderType::Limit, 14995, 30);
-    bool order101_duplicate_check = orderbook.addOrder(order101_duplicate);
+    bool order101_duplicate_check = orderbook.matchOrder(order101_duplicate).accepted;
     assert(order101_duplicate_check == false);
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == 15010);
     assert(orderbook.getOrderCount() == 5);
 
 
-    Order order106_market(106, Side::Buy, OrderType::Market, 15005, 30);
-    bool order106_market_check = orderbook.addOrder(order106_market);
-    assert(!order106_market_check);
-    assert(orderbook.getBestBid() == 15005);
-    assert(orderbook.getBestAsk() == 15010);
-    assert(orderbook.getOrderCount() == 5);
-
     Order order107_fill(107, Side::Buy, OrderType::Limit, 15005, 30);
     order107_fill.fill(30);
     assert(order107_fill.isFilled());
-    bool order107_fill_check = orderbook.addOrder(order107_fill);
+    bool order107_fill_check = orderbook.matchOrder(order107_fill).accepted;
     assert(order107_fill_check == false);
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == 15010);
@@ -167,7 +160,7 @@ void testTradeParticipants() {
     for (Side incoming : {Side::Buy, Side::Sell}) {
         OrderBook book;
         const bool incomingBuy = incoming == Side::Buy;
-        const bool added = book.addOrder(incomingBuy ? sell : buy);
+        const bool added = book.matchOrder(incomingBuy ? sell : buy).accepted;
         assert(added);
 
         const auto [accepted, trades] = book.matchOrder(incomingBuy ? buy : sell);
@@ -208,9 +201,9 @@ void testMarketOrders(Side incoming) {
     const int priceStep = incoming == Side::Buy ? 5 : -5;
     for (int quantity : {350, 400}) {
         OrderBook book;
-        book.addOrder({103, resting, OrderType::Limit, 15000 + 2 * priceStep, 200});
-        book.addOrder({101, resting, OrderType::Limit, 15000, 100});
-        book.addOrder({102, resting, OrderType::Limit, 15000 + priceStep, 50});
+        book.matchOrder({103, resting, OrderType::Limit, 15000 + 2 * priceStep, 200});
+        book.matchOrder({101, resting, OrderType::Limit, 15000, 100});
+        book.matchOrder({102, resting, OrderType::Limit, 15000 + priceStep, 50});
 
         const auto [accepted, trades] = book.matchOrder({104, incoming, OrderType::Market, 0, quantity});
         assert(accepted);
@@ -228,10 +221,10 @@ void testCancellation(Side resting) {
     const bool bids = resting == Side::Buy;
     const Side incoming = bids ? Side::Sell : Side::Buy;
     const int nextPrice = bids ? 14995 : 15005;
-    book.addOrder({101, resting, OrderType::Limit, 15000, 10});
-    book.addOrder({102, resting, OrderType::Limit, 15000, 10});
-    book.addOrder({103, resting, OrderType::Limit, 15000, 10});
-    book.addOrder({104, resting, OrderType::Limit, nextPrice, 10});
+    book.matchOrder({101, resting, OrderType::Limit, 15000, 10});
+    book.matchOrder({102, resting, OrderType::Limit, 15000, 10});
+    book.matchOrder({103, resting, OrderType::Limit, 15000, 10});
+    book.matchOrder({104, resting, OrderType::Limit, nextPrice, 10});
 
     const bool unknown = book.cancelOrder(999);
     const bool cancelled = book.cancelOrder(102);
@@ -260,8 +253,8 @@ void testCancellation(Side resting) {
 void testModificationPriority() {
     for (int quantity : {50, 100, 150}) {
         OrderBook book;
-        book.addOrder({101, Side::Buy, OrderType::Limit, 15000, 100});
-        book.addOrder({102, Side::Buy, OrderType::Limit, 15000, 100});
+        book.matchOrder({101, Side::Buy, OrderType::Limit, 15000, 100});
+        book.matchOrder({102, Side::Buy, OrderType::Limit, 15000, 100});
         const auto result = book.modifyOrder(101, 15000, quantity);
         assert(result.accepted && result.trades.empty());
 
@@ -279,8 +272,8 @@ void testModificationPriority() {
 
 void testModificationRequests() {
     OrderBook book;
-    book.addOrder({101, Side::Buy, OrderType::Limit, 15000, 100});
-    book.addOrder({102, Side::Sell, OrderType::Limit, 15005, 40});
+    book.matchOrder({101, Side::Buy, OrderType::Limit, 15000, 100});
+    book.matchOrder({102, Side::Sell, OrderType::Limit, 15005, 40});
     const auto unknown = book.modifyOrder(999, 15000, 10);
     const auto invalidPrice = book.modifyOrder(101, 0, 10);
     const auto invalidQuantity = book.modifyOrder(101, 15000, -1);
@@ -335,7 +328,27 @@ void testEventDispatch() {
     assert(!retry.accepted && retry.trades.empty());
 }
 
+void testSequencing() {
+    MatchingEngine engine;
+    const Event bid{1, EventType::Add, 1, Side::Buy, OrderType::Limit, 100, 5};
+    const Event sell{3, EventType::Add, 2, Side::Sell, OrderType::Market, 0, 2};
+    assert(engine.processEvent(bid).accepted);
+    assert(!engine.processEvent(sell).accepted);
+    assert(!engine.processEvent(bid).accepted);
+    assert(engine.lastSequence() == 1);
+    assert(!engine.processEvent({2, EventType::Modify, 1, {}, {}, 100, {}}).accepted);
+    assert(engine.lastSequence() == 2);
+    auto result = engine.processEvent(sell);
+    assert(result.accepted && result.trades.size() == 1);
+    assert(!engine.processEvent(sell).accepted);
+    assert(engine.book().snapshot().at(0).remaining == 3);
+    assert(!engine.processEvent({4, EventType::Cancel, 999, {}, {}, {}, {}}).accepted);
+    assert(engine.processEvent({5, EventType::Modify, 1, {}, {}, 0, 0}).accepted);
+    assert(engine.book().getOrderCount() == 0);
+}
+
 int main() {
+    testSequencing();
     testEventDispatch();
     testEventValidation();
     testOrder();

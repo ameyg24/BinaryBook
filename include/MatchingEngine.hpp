@@ -13,6 +13,9 @@ struct EventResult {
 class MatchingEngine {
 private:
     OrderBook orderBook_;
+    std::uint64_t lastSequence_ = 0;
 public:
+    const OrderBook& book() const { return orderBook_; }
+    std::uint64_t lastSequence() const { return lastSequence_; }
     EventResult processEvent(const Event& event);
 };

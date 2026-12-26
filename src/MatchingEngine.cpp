@@ -3,6 +3,9 @@
 #include <utility>
 EventResult MatchingEngine::processEvent(const Event& event) {
     EventResult event_res{event.sequenceNumber, false, {}};
+    // Consume a sequenced rejection, but never skip a gap or reapply a retry.
+    if (event.sequenceNumber == 0 || event.sequenceNumber != lastSequence_ + 1) return event_res;
+    lastSequence_ = event.sequenceNumber;
     if (!isValidEvent(event)) return event_res;
     switch(event.eventType) {
         case EventType::Add: {

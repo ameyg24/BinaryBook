@@ -1,6 +1,5 @@
 #pragma once
 #include <map>
-// #include <algorithm>
 #include <functional>
 #include "Trade.hpp"
 #include <vector>
@@ -14,13 +13,26 @@ struct OrderResult {
     bool accepted;
     std::vector<Trade> trades;
 };
+struct RestingOrder {
+    int id;
+    Side side;
+    int price;
+    int remaining;
+    bool operator==(const RestingOrder&) const = default;
+};
+
 class OrderBook {
 private:
     std::map<int, std::list<Order>, std::greater<int>> bids_;
-    std::map<int, std::list<Order>> asks_; // (price, list of orders (list is used here because cpp list is a doubly linked list (need to iterate through every element to get to a specific element)))
+    std::map<int, std::list<Order>> asks_;
     std::unordered_map<int, std::list<Order>::iterator> orderLookup_;
+    bool restOrder(Order order);
 public:
-    bool addOrder(Order order);
+    OrderBook() = default;
+    // Copying the index would leave iterators pointing into someone else's book.
+    OrderBook(const OrderBook&) = delete;
+    OrderBook& operator=(const OrderBook&) = delete;
+    std::vector<RestingOrder> snapshot() const;
     std::optional<int> getBestBid() const;
     std::optional<int> getBestAsk() const;
     std::size_t getOrderCount() const;
