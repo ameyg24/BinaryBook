@@ -1,6 +1,6 @@
 # BinaryBook
 
-A single-instrument C++20 matching engine with deterministic replay and a loopback market data simulator. Orders compete on price, then arrival order. A separate subscriber rebuilds market depth from sequenced updates and repairs gaps over TCP.
+A single-instrument C++20 matching engine with deterministic replay, a loopback market data simulator and an event-driven market-making backtester. Orders compete on price, then arrival order. A separate subscriber rebuilds market depth from sequenced updates and repairs gaps over TCP.
 
 | Experiment | Baseline | Result |
 | --- | ---: | ---: |
@@ -12,11 +12,11 @@ A single-instrument C++20 matching engine with deterministic replay and a loopba
 
 Matching throughput measures in-memory dispatch with reusable result storage. The return-by-value API reached 18.02M events/s. Separate loopback tests verify the reconstructed depth after every update. An earlier [latency profile](results/README.md#latency-by-event-and-trade-count) breaks down p99 by operation and number of executions.
 
-[Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp)
+[Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp) · [Backtesting](backtest/README.md)
 
 ## Run locally
 
-Use a C++20 compiler, CMake 3.20+ and Bash on macOS or Linux. Python 3 is only needed for benchmark reports.
+Use a C++20 compiler, CMake 3.20+ and Bash on macOS or Linux. Python 3.9+ enables the study, its integration test and report generation.
 
 ```sh
 bash check.sh
@@ -30,6 +30,19 @@ The sample has two sellers at 15000 cents. An incoming buy fills both in FIFO or
 ```text
 events=8 accepted=8 trades=4 resting=0
 ```
+
+## Backtesting
+
+The [market-making study](backtest/README.md) replays ten synthetic tapes under two quoting policies and eight submission delays. Across **160 trials and 16 million replayed events**, the simulator measures queue-aware fills, inventory, fee-adjusted P&L, drawdown and 1 ms markouts.
+
+At a 100 µs order delay on the adverse tapes, moving one quote away from the market as inventory accumulated reduced median maximum drawdown by **44.5%**. Both policies still lost money in that stress test. [View the eight delays](results/backtest/adverse.svg) or [inspect every trial](results/backtest/trials.csv).
+
+```sh
+./build/book_backtest --csv examples/market.csv --trace build/sample
+python3 backtest/report.py build/sample
+```
+
+Open `build/sample/report.html` for the seven-event example. Use a new directory for each trace.
 
 ## Processing rules
 

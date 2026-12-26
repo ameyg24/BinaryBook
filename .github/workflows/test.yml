@@ -24,6 +24,15 @@ jobs:
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --timeout 60 --output-on-failure
 
+      - name: Reproduce the 160 backtests and verify published data
+        if: matrix.config == 'release'
+        run: |
+          python3 backtest/study.py --binary build/book_backtest --out build/reproduced
+          python3 backtest/report.py build/reproduced
+          for file in trials.csv medians.csv paths.csv adverse.svg stationary.svg; do
+            cmp "results/backtest/$file" "build/reproduced/$file"
+          done
+
   thread-sanitizer:
     runs-on: ubuntu-latest
     timeout-minutes: 10
