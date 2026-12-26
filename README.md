@@ -2,18 +2,25 @@
 
 A single-instrument C++20 matching engine with deterministic replay and a loopback market data simulator. Orders compete on price, then arrival order. A separate subscriber rebuilds market depth from sequenced updates and repairs gaps over TCP.
 
-**14.03 million events/s** on a single Apple M4 thread in a 10-million-event synthetic replay. A clean rebuild measured **13.92 million events/s**. Both are medians of five runs. These figures measure the in-memory engine. CSV parsing, market data publication and networking are separate.
+| Experiment | Baseline | Result |
+| --- | ---: | ---: |
+| [Single-threaded matching](results/README.md), 10M synthetic events on Apple M4 | 11.40M events/s | **14.03M events/s (+23.0%)** |
+| [Allocation calls](results/README.md#what-changed), 1M events | 1,955,245 | **1,278,742 (−34.6%)** |
+| [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
+
+Matching throughput measures in-memory dispatch. Separate loopback tests verify the reconstructed depth after every update. The [latency profile](results/README.md#latency-by-event-and-trade-count) breaks down p99 by operation and number of executions.
 
 [Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp)
 
 ## Run locally
 
-Use a C++20 compiler, CMake 3.20+ and Bash on macOS or Linux. Python 3 is only needed for the benchmark comparison report.
+Use a C++20 compiler, CMake 3.20+ and Bash on macOS or Linux. Python 3 is only needed for benchmark reports.
 
 ```sh
 bash check.sh
 ./build/BinaryBook examples/orders.csv
 ./build/feed_demo
+./build/feed_demo --compare
 ```
 
 The sample has two sellers at 15000 cents. An incoming buy fills both in FIFO order, sweeps the next level and rests 50 shares. Repricing another seller executes the remaining 50. The final market sell finds no liquidity.
@@ -52,7 +59,7 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 - One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Direct insertion is private. Best quotes are constant time. Resting and cancellation take O(log P) price lookup for P levels with average constant-time ID lookup. A sweep also visits each matched order.
 - Up to 4,096 detached nodes are cached. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
 - The test model uses sorted vectors and linear searches. It checks ordered trades, acceptance, book size, prices and FIFO state. Tests cover invalid inputs, retries, partial fills, cancellations and repeated 5,000-order sweeps.
-- The POSIX feed demo builds a journal from one engine, then runs a publisher and a subscriber on separate threads in one process. A TCP snapshot initializes the subscriber. UDP increments replace absolute quantities by side and price, with zero deleting a level. The subscriber requests missing sequences over TCP and ignores stale packets. One batch of 16 updates is in flight. A known batch boundary and receive timeout expose tail loss.
+- The POSIX feed demo builds a journal from one engine, then runs a publisher and a subscriber on separate threads in one process. A TCP snapshot initializes the subscriber. UDP increments replace absolute quantities by side and price, with zero deleting a level. The [subscriber](net/Recovery.hpp) applies contiguous updates immediately and buffers out-of-order arrivals within a 16-update batch. On the final sequence or an idle timeout, it requests each missing range over TCP. Tests cover all 65,536 loss patterns for one ordered batch and targeted cases with duplication and reordering.
 
 The feed is a bounded local simulation with precomputed history and a full depth oracle. It does not expose an order gateway, durable storage or live trading connectivity.
 
@@ -65,7 +72,10 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/book_bench 10000000 5 42 128
 ./build-release/book_allocations
 python3 bench/report.py
+python3 bench/profile_report.py
+python3 bench/recovery.py > build-release/recovery.csv
 bash bench/compare.sh 4d032be c1ee4b6
+bash bench/profile.sh 4d032be c1ee4b6
 ```
 
-The benchmark arguments are event count, repetitions, seed and target order count. Set repetitions to zero for verification only. The comparison script needs full git history and writes fresh builds and raw files to a temporary directory.
+The benchmark arguments are event count, repetitions, seed and target order count. Set repetitions to zero for verification only. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.

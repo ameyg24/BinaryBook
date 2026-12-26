@@ -1,6 +1,9 @@
 // Single-host integration exercise. Precompute a journal from one writer, then
 // stream level updates to a subscriber that has no order-matching logic.
 #include "Replay.hpp"
+#include "Recovery.hpp"
+#include <string_view>
+#include <string>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
@@ -16,11 +19,9 @@
 #include <system_error>
 
 namespace {
-using Word = std::uint32_t;
-using Packet = std::vector<Word>;
+using namespace feed;
 using Levels = std::map<Word, Word>;
 constexpr Word SellBit = 1u << 31;
-constexpr Word Batch = 16;
 constexpr Word Snapshot = 128;
 constexpr Word End = 10128;
 constexpr Word Push = 1u << 31;
@@ -99,16 +100,34 @@ struct Journal {
     }
 };
 
-void publish(int tcp, int udp, const Journal& journal) {
+// Requests use the lower 24 bits for the first sequence and bits 24..30
+// for count minus one. Push is reserved for the next UDP batch.
+constexpr Word SeqMask = (1u << 24) - 1;
+static_assert(End <= SeqMask && Batch <= 128);
+enum class Scenario { Clean, Reorder, Mixed, Burst };
+struct Profile {
+    Scenario scenario;
+    const char* name;
+    bool lost(Word seq) const {
+        if (scenario == Scenario::Mixed) return seq % 100 == 0 || seq == End;
+        if (scenario == Scenario::Burst) return (seq - Snapshot - 1) % 160 < 8;
+        return false;
+    }
+};
+struct Counts {
+    Word udp{}, recovered{}, requests{}, stale{}, timeouts{}, dropped{}, peakHeld{};
+};
+
+void publish(int tcp, int udp, const Journal& journal, Profile profile) {
     auto emit = [&](Word seq) {
-        if (seq % 100 == 0 || seq == End) return; // scheduled loss, including tail
+        if (profile.lost(seq)) return;
         const auto& frame = journal.frames.at(seq);
         const auto bytes = frame.size() * sizeof(Word);
         auto transmit = [&]() {
             check(checked(int(send(udp, frame.data(), bytes, 0))) == int(bytes), "short datagram");
         };
         transmit();
-        if (seq % 37 == 0) transmit();
+        if (profile.scenario == Scenario::Mixed && seq % 37 == 0) transmit();
     };
     for (;;) {
         Word request{};
@@ -120,24 +139,32 @@ void publish(int tcp, int udp, const Journal& journal) {
             check(first > Snapshot && first <= End, "bad batch request");
             const Word last = std::min(End, first + Batch - 1);
             for (Word i = first; i <= last; ++i) {
-                if (i % 53 == 0 && i < last) {
+                if ((profile.scenario == Scenario::Mixed || profile.scenario == Scenario::Reorder)
+                    && i % 53 == 0 && i < last) {
                     emit(i+1);
                     emit(i);
                     ++i;
                 } else emit(i);
             }
         } else {
-            check(request >= Snapshot && request <= End, "bad replay request");
-            auto frame = journal.frames[request];
-            frame.insert(frame.begin(), htonl(Word(frame.size())));
-            transfer(tcp, frame.data(), frame.size()*sizeof(Word), true);
+            Word first = request & SeqMask, count = (request >> 24) + 1;
+            check(first >= Snapshot && count <= Batch && first + count - 1 <= End,
+                  "bad replay request");
+            Packet response;
+            for (Word seq = first; seq < first + count; ++seq) {
+                const auto& frame = journal.frames[seq];
+                response.push_back(htonl(Word(frame.size())));
+                response.insert(response.end(), frame.begin(), frame.end());
+            }
+            transfer(tcp, response.data(), response.size()*sizeof(Word), true);
         }
     }
 }
 
-void subscribe(int tcp, int udp, const std::vector<Levels>& expected) {
+Counts subscribe(int tcp, int udp, const std::vector<Levels>& expected, Policy policy) {
+    Counts counts;
     Levels book;
-    Word last = Snapshot - 1, recovered = 0, stale = 0, received = 0;
+    Word last = Snapshot - 1;
     auto request = [&](Word seq) {
         Word wire = htonl(seq);
         transfer(tcp, &wire, sizeof wire, true);
@@ -150,55 +177,65 @@ void subscribe(int tcp, int udp, const std::vector<Levels>& expected) {
             else book.erase(key);
         }
         ++last;
-        check(book == expected.at(last), "subscriber diverged");
+        const auto& truth = expected.at(last);
+        if (book != truth) {
+            auto [a, b] = std::mismatch(book.begin(), book.end(), truth.begin(), truth.end());
+            Word key = b == truth.end() ? a->first :
+                (a == book.end() ? b->first : std::min(a->first, b->first));
+            throw std::runtime_error("diverged at sequence " + std::to_string(last)
+                + (key & SellBit ? " ask " : " bid ") + std::to_string(key & ~SellBit)
+                + " expected " + std::to_string(truth.contains(key) ? truth.at(key) : 0)
+                + " received " + std::to_string(book.contains(key) ? book.at(key) : 0));
+        }
     };
-    auto replay = [&]() {
-        request(last+1);
-        Word size{};
-        transfer(tcp, &size, sizeof size, false);
-        size = ntohl(size);
-        check(size > 0 && size <= 257, "invalid frame size");
-        Packet frame(size);
-        transfer(tcp, frame.data(), size*sizeof(Word), false);
-        apply(frame);
-        if (last > Snapshot) ++recovered;
+    auto replay = [&](Word first, Word count) {
+        check(first == last + 1 && count && count <= Batch, "invalid replay range");
+        request(first | ((count - 1) << 24));
+        if (first > Snapshot) {
+            ++counts.requests;
+            counts.recovered += count;
+        }
+        for (Word i = 0; i < count; ++i) {
+            Word size{};
+            transfer(tcp, &size, sizeof size, false);
+            size = ntohl(size);
+            check(size > 0 && size <= 257, "invalid frame size");
+            Packet frame(size);
+            transfer(tcp, frame.data(), size*sizeof(Word), false);
+            apply(frame);
+        }
     };
-    replay();
+    replay(Snapshot, 1);
+    auto applyUDP = [&](const Packet& frame) { apply(frame); ++counts.udp; };
     // One batch in flight. The known end of each batch also exposes a lost tail.
     while (last < End) {
         const Word target = std::min(End, last + Batch);
         request(Push | (last+1));
-        while (last < target) {
+        Recovery window(last + 1, target, policy);
+        while (!window.done()) {
             Packet frame(258);
             auto bytes = recv(udp, frame.data(), frame.size()*sizeof(Word), 0);
             if (bytes < 0 && errno == EINTR) continue;
             if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                while (last < target) replay();
+                ++counts.timeouts;
+                window.finish(applyUDP, replay);
                 break;
             }
             checked(int(bytes));
             check(bytes > 0 && bytes % sizeof(Word) == 0 && bytes <= 257*4, "invalid UDP size");
             frame.resize(bytes / sizeof(Word));
             Word seq = ntohl(frame.front());
-            if (seq <= last) { ++stale; continue; }
-            check(seq <= target, "unexpected sequence");
-            while (last+1 < seq) replay();
-            apply(frame);
-            ++received;
+            if (!window.receive(seq, std::move(frame), applyUDP, replay)) ++counts.stale;
+            counts.peakHeld = std::max(counts.peakHeld, window.held());
         }
+        check(last == target, "incomplete batch");
     }
     request(0);
-    check(received && recovered >= 101 && stale && received + recovered == End-Snapshot,
-          "fault injection coverage");
-    std::cout << "snapshot=" << Snapshot << " updates=" << End-Snapshot << " udp_applied=" << received
-              << " tcp_recovered=" << recovered << " stale_ignored=" << stale
-              << " verified_images=" << End-Snapshot+1 << " mismatches=0\n";
-}
+    check(counts.udp + counts.recovered == End - Snapshot, "missing updates");
+    return counts;
 }
 
-int main() try {
-    std::signal(SIGPIPE, SIG_IGN);
-    const Journal journal;
+Counts run(const Journal& journal, Profile profile, Policy policy) {
     Socket listener(socket(AF_INET, SOCK_STREAM, 0)), client(socket(AF_INET, SOCK_STREAM, 0));
     auto address = listener.bindLocal();
     checked(listen(listener.fd, 1));
@@ -215,9 +252,45 @@ int main() try {
     receiver.connectTo(src);
     timeval timeout{0, 10000};
     checked(setsockopt(receiver.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout));
-    auto publisher = std::async(std::launch::async, [&] { publish(server.fd, sender.fd, journal); });
-    subscribe(client.fd, receiver.fd, journal.expected);
+    auto publisher = std::async(std::launch::async, [&] {
+        publish(server.fd, sender.fd, journal, profile);
+    });
+    auto result = subscribe(client.fd, receiver.fd, journal.expected, policy);
     publisher.get();
+    for (Word seq = Snapshot + 1; seq <= End; ++seq)
+        result.dropped += profile.lost(seq);
+    check(result.recovered >= result.dropped && result.udp, "fault injection coverage");
+    if (profile.scenario == Scenario::Mixed) check(result.stale > 0, "no stale packets");
+    return result;
+}
+}
+
+int main(int argc, char** argv) try {
+    std::signal(SIGPIPE, SIG_IGN);
+    const Journal journal;
+    if (argc == 1) {
+        auto r = run(journal, {Scenario::Mixed, "mixed"}, Policy::Ranges);
+        std::cout << "snapshot=" << Snapshot << " updates=" << End-Snapshot << " udp_applied=" << r.udp
+                  << " tcp_recovered=" << r.recovered << " tcp_requests=" << r.requests
+                  << " stale_ignored=" << r.stale << " verified_images=" << End-Snapshot+1
+                  << " mismatches=0\n";
+        return 0;
+    }
+    check(argc == 2 && std::string_view(argv[1]) == "--compare", "usage: feed_demo [--compare]");
+    constexpr Profile profiles[] = {{Scenario::Clean, "clean"}, {Scenario::Reorder, "reorder"},
+                                    {Scenario::Mixed, "mixed"}, {Scenario::Burst, "burst"}};
+    std::cout << "scenario,policy,dropped,udp_applied,tcp_recovered,tcp_requests,stale_ignored,"
+                 "timeouts,peak_held,verified_images,mismatches\n";
+    for (auto profile : profiles) {
+        for (auto policy : {Policy::Eager, Policy::Buffered, Policy::Ranges}) {
+            auto r = run(journal, profile, policy);
+            const char* name = policy == Policy::Eager ? "eager" :
+                               policy == Policy::Buffered ? "buffered" : "ranges";
+            std::cout << profile.name << ',' << name << ',' << r.dropped << ',' << r.udp << ','
+                      << r.recovered << ',' << r.requests << ',' << r.stale << ',' << r.timeouts
+                      << ',' << r.peakHeld << ',' << End-Snapshot+1 << ",0\n";
+        }
+    }
 } catch (const std::exception& ex) {
     std::cerr << ex.what() << '\n';
     return 1;
