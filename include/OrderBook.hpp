@@ -26,7 +26,10 @@ private:
     std::map<int, std::list<Order>, std::greater<int>> bids_;
     std::map<int, std::list<Order>> asks_;
     std::unordered_map<int, std::list<Order>::iterator> orderLookup_;
-    bool restOrder(Order order);
+    // Detached nodes are reused in FIFO lists with the same allocator.
+    std::list<Order> spare_;
+    void restOrder(const Order& order);
+    void recycle(std::list<Order>& level, std::list<Order>::iterator order);
 public:
     OrderBook() = default;
     // Copying the index would leave iterators pointing into someone else's book.

@@ -16,31 +16,23 @@ std::size_t OrderBook::getOrderCount() const {
     return orderLookup_.size();
 };
 
-bool OrderBook::restOrder(Order order) {
-    // reject duplicate orderids
-    int orderid_ = order.getOrderId();
-    if (orderLookup_.contains(orderid_)) {
-        return false;
-    }
-    // reject market orders
-    OrderType type = order.getOrderType();
-    if (type == OrderType::Market) return false;
-    // reject already filled orders
-    if (order.isFilled()) return false;
+void OrderBook::recycle(std::list<Order>& level, std::list<Order>::iterator order) {
+    if (spare_.size() < 4096) spare_.splice(spare_.end(), level, order);
+    else level.erase(order);
+}
 
-    Side side = order.getSide();
-    int price = order.getPriceCents();
-    if (side == Side::Buy) {
-        auto& level = bids_[price];
+void OrderBook::restOrder(const Order& order) {
+    const int price = order.getPriceCents();
+    auto& level = order.getSide() == Side::Buy ? bids_[price] : asks_[price];
+    if (spare_.empty()) {
         level.push_back(order);
-        orderLookup_[orderid_] = std::prev(level.end());
     } else {
-        auto& level = asks_[price];
-        level.push_back(order);
-        orderLookup_[orderid_] = std::prev(level.end());
+        auto node = spare_.begin();
+        *node = order;
+        level.splice(level.end(), spare_, node);
     }
-    return true;
-};
+    orderLookup_.emplace(order.getOrderId(), std::prev(level.end()));
+}
 
 OrderResult OrderBook::matchOrder(Order order) {
     OrderResult res{false, {}};
@@ -60,7 +52,7 @@ OrderResult OrderBook::matchOrder(Order order) {
             int price = best_option->first;
             auto& level = best_option->second;
 
-            auto& restingOrder = level.front(); 
+            auto& restingOrder = level.front();
             int trade_quantity = std::min(order.getRemainingQuantity(), restingOrder.getRemainingQuantity());
             order.fill(trade_quantity);
             restingOrder.fill(trade_quantity);
@@ -72,12 +64,12 @@ OrderResult OrderBook::matchOrder(Order order) {
 
             if (restingOrder.isFilled()) {
                 orderLookup_.erase(restingOrder.getOrderId());
-                level.pop_front();
+                recycle(level, level.begin());
                 if (level.empty()) {
                     oppositeBook.erase(best_option);
                 }
             }
-        } 
+        }
     };
     if (order.getSide() == Side::Buy) {
         match(asks_);
@@ -92,48 +84,40 @@ OrderResult OrderBook::matchOrder(Order order) {
 };
 
 bool OrderBook::cancelOrder(int orderId) {
-    if (!orderLookup_.contains(orderId)) return false;
-    auto iterator = orderLookup_[orderId];
-    auto side = iterator->getSide();
-    auto price = iterator->getPriceCents();
-    if (side == Side::Buy) {
-        bids_[price].erase(iterator);
-        if (bids_[price].empty()) bids_.erase(price);
-    } else {
-        asks_[price].erase(iterator);
-        if (asks_[price].empty()) asks_.erase(price);
-    }
-    orderLookup_.erase(orderId);
+    auto found = orderLookup_.find(orderId);
+    if (found == orderLookup_.end()) return false;
+    const auto node = found->second;
+    auto remove = [&](auto& levels) {
+        auto level = levels.find(node->getPriceCents());
+        recycle(level->second, node);
+        if (level->second.empty()) levels.erase(level);
+    };
+    if (node->getSide() == Side::Buy) remove(bids_);
+    else remove(asks_);
+    orderLookup_.erase(found);
     return true;
-};
+}
 
 OrderResult OrderBook::modifyOrder(int orderId, int newPriceCents, int newRemainingQuantity) {
-    OrderResult res{false, {}};
     auto it = orderLookup_.find(orderId);
-    if (it == orderLookup_.end() || newRemainingQuantity < 0) return res;
-    if (newRemainingQuantity == 0) {
-        cancelOrder(orderId);
-        res.accepted = true;
-        return res;
+    if (it == orderLookup_.end() || newRemainingQuantity < 0) return {false, {}};
+    if (newRemainingQuantity == 0) return {cancelOrder(orderId), {}};
+    if (newPriceCents <= 0) return {false, {}};
+    auto node = it->second;
+    if (node->getPriceCents() == newPriceCents) {
+        if (node->getRemainingQuantity() == newRemainingQuantity) return {true, {}};
+        if (node->getRemainingQuantity() > newRemainingQuantity)
+            return {node->reduceQuantity(newRemainingQuantity), {}};
+        // The book is uncrossed, so increasing at the same price only loses priority.
+        auto& queue = node->getSide() == Side::Buy ? bids_.at(newPriceCents) : asks_.at(newPriceCents);
+        *node = Order(orderId, node->getSide(), OrderType::Limit, newPriceCents, newRemainingQuantity);
+        queue.splice(queue.end(), queue, node);
+        return {true, {}};
     }
-    if (newPriceCents <= 0) return res;
-    auto orderIt = it->second;
-    if (orderIt->getPriceCents() == newPriceCents ) {
-        if (orderIt->getRemainingQuantity() == newRemainingQuantity) {
-            res.accepted = true;
-            return res;
-        }
-        if (orderIt->getRemainingQuantity() > newRemainingQuantity) {
-            orderIt->reduceQuantity(newRemainingQuantity);
-            res.accepted = true;
-            return res;
-        }
-    }
-    Order new_order(orderId, orderIt->getSide(), orderIt->getOrderType(), newPriceCents, newRemainingQuantity);
+    Order replacement(orderId, node->getSide(), OrderType::Limit, newPriceCents, newRemainingQuantity);
     cancelOrder(orderId);
-    return matchOrder(new_order);
-
-};
+    return matchOrder(replacement);
+}
 
 std::vector<RestingOrder> OrderBook::snapshot() const {
     std::vector<RestingOrder> out;
