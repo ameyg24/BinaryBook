@@ -81,3 +81,8 @@ if(Python3_Interpreter_FOUND)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_study.py" $<TARGET_FILE:book_backtest>)
   set_tests_properties(backtest_study PROPERTIES TIMEOUT 60)
 endif()
+
+add_executable(order_index_tests tests/order_index.cpp)
+target_link_libraries(order_index_tests PRIVATE replay)
+target_compile_options(order_index_tests PRIVATE -UNDEBUG)
+add_test(NAME order_index COMMAND order_index_tests)

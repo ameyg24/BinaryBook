@@ -4,7 +4,7 @@
 #include <functional>
 #include "Trade.hpp"
 #include <vector>
-#include <unordered_map>
+#include "OrderIndex.hpp"
 #include <list>
 #include <optional>
 #include <cstddef>
@@ -26,7 +26,7 @@ class OrderBook {
 private:
     static constexpr std::size_t cacheLimit = 4096;
     using Queue = std::list<Order>;
-    using Index = std::unordered_map<int, Queue::iterator>;
+    using Index = binarybook::detail::OrderIndex;
 
     // A detached map node owns an empty FIFO. Re-key it only while detached.
     template<class Compare>
@@ -55,9 +55,8 @@ private:
     Levels<std::less<int>> asks_;
     Index orderLookup_;
     Queue spare_;
-    std::vector<Index::node_type> spareIds_;
     void restOrder(const Order& order);
-    void recycle(Queue& level, Index::iterator found);
+    void recycle(Queue& level, Index::Entry* found);
     // Internal append operations. Only the caller owns the output vector.
     friend class MatchingEngine;
     bool matchInto(Order order, std::vector<Trade>& trades);
