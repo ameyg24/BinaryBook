@@ -3,6 +3,7 @@
 #include "Replay.hpp"
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <netinet/tcp.h>
 #include <unistd.h>
 #include <algorithm>
 #include <array>
@@ -128,8 +129,7 @@ void publish(int tcp, int udp, const Journal& journal) {
         } else {
             check(request >= Snapshot && request <= End, "bad replay request");
             auto frame = journal.frames[request];
-            Word size = htonl(Word(frame.size()));
-            transfer(tcp, &size, sizeof size, true);
+            frame.insert(frame.begin(), htonl(Word(frame.size())));
             transfer(tcp, frame.data(), frame.size()*sizeof(Word), true);
         }
     }
@@ -204,6 +204,10 @@ int main() try {
     checked(listen(listener.fd, 1));
     client.connectTo(address);
     Socket server(accept(listener.fd, nullptr, nullptr));
+    // Each small control message can gate a full batch. Avoid waiting on delayed ACKs.
+    const int enabled = 1;
+    for (int fd : {client.fd, server.fd})
+        checked(setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof enabled));
     Socket sender(socket(AF_INET, SOCK_DGRAM, 0)), receiver(socket(AF_INET, SOCK_DGRAM, 0));
     auto dest = receiver.bindLocal();
     auto src = sender.bindLocal();
