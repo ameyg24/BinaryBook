@@ -34,3 +34,12 @@ public:
     bool isPartiallyFilled() const { return (filledQuantity_ > 0 && remainingQuantity_ > 0); }
     bool fill(int quantity);
 };
+
+// Only open limit quantity can rest. The public Order retains its own fill history.
+struct RestingOrder {
+    int id;
+    Side side;
+    int price;
+    int remaining;
+    bool operator==(const RestingOrder&) const = default;
+};

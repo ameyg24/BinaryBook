@@ -14,18 +14,10 @@ struct OrderResult {
     bool accepted;
     std::vector<Trade> trades;
 };
-struct RestingOrder {
-    int id;
-    Side side;
-    int price;
-    int remaining;
-    bool operator==(const RestingOrder&) const = default;
-};
-
 class OrderBook {
 private:
     static constexpr std::size_t cacheLimit = 4096;
-    using Queue = std::list<Order>;
+    using Queue = std::list<RestingOrder>;
     using Index = binarybook::detail::OrderIndex;
 
     // A detached map node owns an empty FIFO. Re-key it only while detached.
@@ -55,11 +47,13 @@ private:
     Levels<std::less<int>> asks_;
     Index orderLookup_;
     Queue spare_;
-    void restOrder(const Order& order);
+    void restOrder(const RestingOrder& order);
     void recycle(Queue& level, Index::Entry* found);
     // Internal append operations. Only the caller owns the output vector.
     friend class MatchingEngine;
-    bool matchInto(Order order, std::vector<Trade>& trades);
+    // External events have passed isValidEvent. Public orders supply the open quantity.
+    bool matchInto(int id, Side side, OrderType type, int limit, int remaining,
+                   std::vector<Trade>& trades);
     bool modifyInto(int id, int price, int quantity, std::vector<Trade>& trades);
 public:
     OrderBook() = default;

@@ -3,6 +3,7 @@
 #include "Order.hpp"
 #include "OrderBook.hpp"
 #include <cassert>
+#include <limits>
 #include <stdexcept>
 
 static_assert(__cplusplus >= 202002L);
@@ -151,6 +152,36 @@ void testOrderBook() {
     assert(orderbook.getBestBid() == 15005);
     assert(orderbook.getBestAsk() == 15010);
     assert(orderbook.getOrderCount() == 5);
+}
+
+void testOpenQuantity(Side incoming) {
+    const Side opposite = incoming == Side::Buy ? Side::Sell : Side::Buy;
+    OrderBook book;
+    // Only the five remaining shares can cross or rest, even if the caller
+    // has both filled and reduced the original order.
+    Order order(1, incoming, OrderType::Limit, 100, 15);
+    assert(order.fill(4) && order.reduceQuantity(5));
+    assert(book.matchOrder({2, opposite, OrderType::Limit, 100, 2}).accepted);
+    auto first = book.matchOrder(order);
+    assert(first.accepted && first.trades.size() == 1 && first.trades[0].quantity == 2);
+    assert(order.getOriginalQuantity() == 15 && order.getFilledQuantity() == 4 &&
+           order.getRemainingQuantity() == 5);
+    const std::vector<RestingOrder> expected{{1, incoming, 100, 3}};
+    assert(book.snapshot() == expected);
+
+    assert(book.matchOrder({3, incoming, OrderType::Limit, 100, 2}).accepted);
+    assert(book.modifyOrder(1, 100, 2).accepted);  // retain priority
+    auto sweep = book.matchOrder({4, opposite, OrderType::Market, 0, 3});
+    assert(sweep.trades.size() == 2 && sweep.trades[0].quantity == 2 && sweep.trades[1].quantity == 1);
+    assert((incoming == Side::Buy ? sweep.trades[0].buyerOrderId : sweep.trades[0].sellerOrderId) == 1);
+    assert(!book.cancelOrder(1) && book.getOrderCount() == 1);
+
+    // A new quantity is absolute and may exceed the original amount.
+    constexpr int maximum = std::numeric_limits<int>::max();
+    assert(book.modifyOrder(3, 100, maximum).accepted);
+    auto last = book.matchOrder({5, opposite, OrderType::Market, 0, maximum});
+    assert(last.accepted && last.trades.size() == 1 && last.trades[0].quantity == maximum);
+    assert(book.snapshot().empty() && !book.getOrderCount());
 }
 
 void testTradeParticipants() {
@@ -392,6 +423,8 @@ int main() {
     testOrder();
     testQuantityReductions();
     testOrderBook();
+    testOpenQuantity(Side::Buy);
+    testOpenQuantity(Side::Sell);
     testTradeParticipants();
     testMatchAcceptance();
     testMarketOrders(Side::Buy);

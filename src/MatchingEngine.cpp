@@ -16,8 +16,8 @@ void MatchingEngine::processEventInto(const Event& event, EventResult& result) {
     switch (event.eventType) {
         case EventType::Add:
             result.accepted = orderBook_.matchInto(
-                Order(event.orderId, *event.side, *event.orderType, *event.priceCents, *event.quantity),
-                result.trades);
+                event.orderId, *event.side, *event.orderType, *event.priceCents,
+                *event.quantity, result.trades);
             break;
         case EventType::Cancel:
             result.accepted = orderBook_.cancelOrder(event.orderId);

@@ -15,7 +15,38 @@ void* operator new(std::size_t n) {
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
+// Open a single price level and grow the ID table before counting. The
+// next 2,047 orders fit the same table, so we can isolate FIFO node requests.
+static int measureQueue() {
+    constexpr int setup = 2049, total = 4096, price = 15000;
+    std::cout << "run,setup,measured,new_calls,requested_bytes,trades\n";
+    for (int run = 1; run <= 4; ++run) {
+        OrderBook book;
+        auto post = [&](int id) {
+            auto result = book.matchOrder({id, Side::Buy, OrderType::Limit, price, 1});
+            return result.accepted && result.trades.empty();
+        };
+        for (int id = 1; id <= setup; ++id)
+            if (!post(id)) return 1;
+
+        const auto startCalls = calls, startBytes = bytes;
+        for (int id = setup + 1; id <= total; ++id)
+            if (!post(id)) return 1;
+        const auto requests = calls - startCalls, requested = bytes - startBytes;
+
+        auto sweep = book.matchOrder({total + 1, Side::Sell, OrderType::Market, 0, total});
+        if (!sweep.accepted || sweep.trades.size() != total || book.getOrderCount() ||
+            book.getBestBid() || book.getBestAsk()) return 1;
+        for (int id = 1; id <= total; ++id)
+            if (sweep.trades[id - 1] != Trade{id, total + 1, price, 1}) return 1;
+        std::cout << run << ',' << setup << ',' << total - setup << ',' << requests
+                  << ',' << requested << ',' << sweep.trades.size() << '\n';
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--fifo") return measureQueue();
     const bool reuse = argc == 2 && std::string_view(argv[1]) == "--reuse";
     const bool primed = argc == 2 && std::string_view(argv[1]) == "--primed";
     if (argc > 1 && !reuse && !primed) return 2;

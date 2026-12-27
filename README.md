@@ -4,13 +4,13 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 
 | Experiment | Baseline | Result |
 | --- | ---: | ---: |
-| [Single-threaded matching](results/index/), 10M synthetic events on Apple M4 | 21.18M events/s | **24.74M events/s (+16.8%)** |
-| [p99 dispatch time](results/index/), same workload | 125 ns | **125 ns** |
-| [Scalar allocation calls](results/index/allocations.csv), 1M events from empty | 350 | **214 (−38.9%)** |
+| [Single-threaded matching](results/compact/), 10M synthetic events on Apple M4 | 25.09M events/s | **26.02M events/s (+3.7%)** |
+| [p99 and p99.9 dispatch time](results/compact/#direct-matching), same workload | 125 / 167 ns | 125 / 167 ns |
+| [Requested allocation bytes](results/compact/#allocation-cost), 1M events from empty | 28,816 | **26,768 (−7.1%)** |
 | [Two-thread replay](results/dispatch/#two-thread-replay), mutex vs SPSC | 4.52M events/s | **18.46M events/s (4.08×)** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
-Matching throughput measures in-memory dispatch with reusable result storage. The [flat ID index](results/index/) improved throughput in six alternating pairs. The allocation probe recorded fewer calls and 31.7% more cumulative requested bytes. The [earlier matching and queue results](results/dispatch/) used the previous ID index. Separate loopback tests verify the reconstructed depth after every update. An earlier [latency profile](results/README.md#latency-by-event-and-trade-count) breaks down p99 by operation and number of executions.
+The [compact resting order](results/compact/) improved direct matching throughput in 11 of 12 paired runs with reused output and identical trades and final books. The control was a fresh build of the [flat ID index revision](results/index/). Both versions made 214 scalar allocation calls on the 1M-event probe. The [two-thread queue](results/dispatch/) and [loopback recovery](results/README.md#recovery-experiment) measurements come from separate earlier experiments.
 
 [Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp) · [Backtesting](backtest/README.md)
 
@@ -72,6 +72,7 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 ## Internals
 
 - One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Direct insertion is private. Best quotes are constant time. Resting and cancellation take O(log P) price lookup for P levels with average constant-time ID lookup. A sweep also visits each matched order.
+- Each FIFO entry stores only the active ID, side, price and remaining shares. The public order object keeps its own original quantity and fill history.
 - The [ID table](include/OrderIndex.hpp) grows at 25% occupancy, retaining its peak capacity. The book separately caches up to 4,096 detached orders and 4,096 empty price nodes per side. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
 - Call `processEvent` for an independently owned result or `processEventInto` to reuse a caller-owned trade vector. Consume or copy trades before reusing the same buffer.
 - The [two-thread replay](bench/pipeline.cpp) hands off events over a bounded [single-producer, single-consumer queue](include/EventRing.hpp). Only the consumer mutates the book. A full queue makes the producer retry. The default CLI still dispatches directly.
@@ -90,7 +91,9 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/book_reuse 10000000 5 42 128
 ./build-release/book_allocations --reuse
 ./build-release/book_allocations --primed
+./build-release/book_allocations --fifo
 ./build-release/book_pipeline 1000000
+python3 bench/index_study.py --report results/compact/first results/compact/repeat
 python3 bench/index_study.py --report results/index
 python3 bench/report.py results/dispatch reuse
 python3 bench/profile_report.py

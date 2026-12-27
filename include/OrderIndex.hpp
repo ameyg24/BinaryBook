@@ -14,7 +14,7 @@ namespace binarybook::detail {
 // Only the FIFO iterators survive relocation of entries.
 class OrderIndex {
 public:
-    using Iterator = std::list<Order>::iterator;
+    using Iterator = std::list<RestingOrder>::iterator;
     struct Entry {
         int id{};
         bool live{}; // Every signed ID, including zero, is usable.

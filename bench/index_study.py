@@ -26,13 +26,14 @@ def pairs(builds, count):
             yield dict(pair=pair + 1, slot=slot + 1, variant=label), build
 
 
-def check(rows):
-    if len(rows) != 12:
-        raise ValueError("expected six pairs")
+def check(*batches):
+    if not batches or any(len(batch) != 12 for batch in batches):
+        raise ValueError("expected six pairs per batch")
+    rows = [row for batch in batches for row in batch]
     reference = None
     speeds = {"control": [], "candidate": []}
-    for i, (position, _) in enumerate(pairs([("control", None), ("candidate", None)], 6)):
-        row = rows[i]
+    order = list(pairs([("control", None), ("candidate", None)], 6))
+    for row, (position, _) in zip(rows, order * len(batches)):
         if any(str(row[k]) != str(v) for k, v in position.items()):
             raise ValueError("wrong trial order")
         signature = tuple(row[k] for k in ("events", "seed", "depth", "limit", "market", "cancel",
@@ -52,16 +53,7 @@ def check(rows):
           f"faster in {sum(y > x for x, y in zip(a, b))} of {len(a)} pairs")
 
 
-def report(directory):
-    def read(name):
-        with (directory / (name + ".csv")).open() as stream:
-            return list(csv.DictReader(stream))
-
-    for name in ("primary", "deep", "value"):
-        print(name)
-        check(read(name))
-
-    counts = read("allocations")
+def check_allocations(counts):
     totals = {}
     if len(counts) != 24:
         raise ValueError("expected three operations per build in four pairs")
@@ -72,7 +64,25 @@ def report(directory):
         total = tuple(sum(int(r[k]) for r in group) for k in ("events", "new_calls", "requested_bytes"))
         if total[0] != 1000000 or totals.setdefault(tag["variant"], total) != total:
             raise ValueError("allocation trials disagree")
-    for variant, (events, calls, size) in totals.items():
+    return totals
+
+
+def report(directories):
+    if len({d.resolve() for d in directories}) != len(directories):
+        raise ValueError("duplicate measurement directory")
+
+    def read(directory, name):
+        with (directory / (name + ".csv")).open() as stream:
+            return list(csv.DictReader(stream))
+
+    for name in ("primary", "deep", "value"):
+        print(name)
+        check(*(read(d, name) for d in directories))
+
+    counts = [check_allocations(read(d, "allocations")) for d in directories]
+    if any(totals != counts[0] for totals in counts):
+        raise ValueError("allocation batches disagree")
+    for variant, (events, calls, size) in counts[0].items():
         print(f"{variant} {calls} scalar new calls, {size} requested bytes in {events} events")
 
 
@@ -119,11 +129,11 @@ if __name__ == "__main__":
     parser.add_argument("candidate", type=Path, nargs="?")
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--out", type=Path, help="new measurements directory")
-    modes.add_argument("--report", type=Path, help="validate and summarize saved measurements")
+    modes.add_argument("--report", type=Path, nargs="+", help="validate and pool matching runs")
     opts = parser.parse_args()
     if opts.report:
         if opts.control or opts.candidate:
-            parser.error("--report only takes a results directory")
+            parser.error("--report only takes results directories")
         report(opts.report)
     else:
         if not opts.control or not opts.candidate:
