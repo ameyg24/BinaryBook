@@ -68,15 +68,18 @@ struct Reference {
 };
 }
 
-std::vector<Event> generateEvents(std::size_t count, std::uint32_t seed, std::size_t depth) {
-    if (!depth || !count || count > 100000000) throw std::invalid_argument("invalid workload");
+std::vector<Event> generateEvents(std::size_t count, std::uint32_t seed, std::size_t depth,
+                                  int ticksPerSide) {
+    constexpr int center = 15000;
+    if (!depth || !count || count > 100000000 || ticksPerSide <= 0 || ticksPerSide >= center)
+        throw std::invalid_argument("invalid workload");
     std::vector<Event> events;
     events.reserve(count);
     Reference ref;
     std::mt19937 random(seed);
     auto price = [&](Side side) {
-        const int ticks = 1 + int(random() % 32);
-        return 15000 + (side == Side::Buy ? -ticks : ticks);
+        const int ticks = 1 + int(random() % ticksPerSide);
+        return center + (side == Side::Buy ? -ticks : ticks);
     };
     for (std::size_t i = 1; i <= count; ++i) {
         const auto action = random() % 100;
@@ -94,7 +97,7 @@ std::vector<Event> generateEvents(std::size_t count, std::uint32_t seed, std::si
         } else if (ref.size() >= depth) {
             e = {i, EventType::Cancel, ref.at(random() % ref.size()).id, {}, {}, {}, {}};
         } else if (action < 40) {
-            e.priceCents = side == Side::Buy ? 15032 : 14968;
+            e.priceCents = center + (side == Side::Buy ? ticksPerSide : -ticksPerSide);
         }
         ref.apply(e);
         events.push_back(e);

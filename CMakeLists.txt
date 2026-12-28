@@ -87,3 +87,8 @@ add_executable(order_index_tests tests/order_index.cpp)
 target_link_libraries(order_index_tests PRIVATE replay)
 target_compile_options(order_index_tests PRIVATE -UNDEBUG)
 add_test(NAME order_index COMMAND order_index_tests)
+
+add_executable(price_level_tests tests/price_levels.cpp)
+target_link_libraries(price_level_tests PRIVATE replay)
+target_compile_options(price_level_tests PRIVATE -UNDEBUG)
+add_test(NAME price_levels COMMAND price_level_tests)

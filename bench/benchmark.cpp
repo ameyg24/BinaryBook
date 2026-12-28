@@ -41,8 +41,10 @@ int main(int argc, char** argv) try {
     const int repeats = argc > 2 ? std::stoi(argv[2]) : 3;
     const unsigned seed = argc > 3 ? std::stoul(argv[3]) : 42;
     const std::size_t depth = argc > 4 ? std::stoull(argv[4]) : 128;
-    if (repeats < 0 || repeats > 100 || depth > 10000) throw std::invalid_argument("invalid options");
-    const auto events = generateEvents(n, seed, depth);
+    const int ticks = argc > 5 ? std::stoi(argv[5]) : 32;
+    if (argc > 6 || repeats < 0 || repeats > 100 || depth > 10000)
+        throw std::invalid_argument("invalid options");
+    const auto events = generateEvents(n, seed, depth, ticks);
     verifyReplay(events, n <= 20000);
     std::size_t limits=0, markets=0, cancels=0, modifies=0;
     for (auto& e : events) {
@@ -51,14 +53,14 @@ int main(int argc, char** argv) try {
         cancels += e.eventType == EventType::Cancel;
         modifies += e.eventType == EventType::Modify;
     }
-    std::cerr << "verified=" << n << " seed=" << seed << " depth=" << depth
+    std::cerr << "verified=" << n << " seed=" << seed << " depth=" << depth << " ticks=" << ticks
               << " limit=" << limits << " market=" << markets << " cancel=" << cancels
               << " modify=" << modifies << '\n';
     if (!repeats) return 0;
     std::vector<std::int64_t> samples(n);
     std::int64_t elapsed;
     run<false>(events, std::min<std::size_t>(100000, n), samples, elapsed);
-    std::cout << "run,events,seed,depth,limit,market,cancel,modify,accepted,trades,shares,digest,elapsed_ns,p50_ns,p99_ns,p999_ns\n";
+    std::cout << "run,events,seed,depth,limit,market,cancel,modify,accepted,trades,shares,digest,elapsed_ns,p50_ns,p99_ns,p999_ns,ticks\n";
     Summary first;
     for (int r = 1; r <= repeats; ++r) {
         auto sum = run<false>(events, n, samples, elapsed);
@@ -71,7 +73,7 @@ int main(int argc, char** argv) try {
         std::cout << r << ',' << n << ',' << seed << ',' << depth << ',' << limits << ',' << markets
                   << ',' << cancels << ',' << modifies << ',' << sum.accepted << ',' << sum.trades
                   << ',' << sum.volume << ',' << sum.digest << ',' << elapsed << ',' << pct(500)
-                  << ',' << pct(990) << ',' << pct(999) << std::endl;
+                  << ',' << pct(990) << ',' << pct(999) << ',' << ticks << std::endl;
     }
 } catch (const std::exception& ex) {
     std::cerr << ex.what() << '\n';

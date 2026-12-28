@@ -4,13 +4,13 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 
 | Experiment | Baseline | Result |
 | --- | ---: | ---: |
-| [Single-threaded matching](results/compact/), 10M synthetic events on Apple M4 | 25.09M events/s | **26.02M events/s (+3.7%)** |
-| [p99 and p99.9 dispatch time](results/compact/#direct-matching), same workload | 125 / 167 ns | 125 / 167 ns |
+| [Single-threaded matching](results/levels/), 10M synthetic events on Apple M4 | 26.11M events/s | **29.89M events/s (+14.5%)** |
+| [p99 and p99.9 dispatch time](results/levels/#direct-matching), same workload | 125 / 167 ns | 84 / 166 ns |
 | [Requested allocation bytes](results/compact/#allocation-cost), 1M events from empty | 28,816 | **26,768 (−7.1%)** |
 | [Two-thread replay](results/dispatch/#two-thread-replay), mutex vs SPSC | 4.52M events/s | **18.46M events/s (4.08×)** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
-The [compact resting order](results/compact/) improved direct matching throughput in 11 of 12 paired runs with reused output and identical trades and final books. The control was a fresh build of the [flat ID index revision](results/index/). Both versions made 214 scalar allocation calls on the 1M-event probe. The [two-thread queue](results/dispatch/) and [loopback recovery](results/README.md#recovery-experiment) measurements come from separate earlier experiments.
+Caching active price levels beat the [compact FIFO baseline](results/compact/) in all 12 direct replay pairs at 32 ticks per side. Each run reused the output vector and produced identical trades and final books. The p99 difference is one timer tick. The cache adds 2 KiB per book on this build and [slowed the 4,096-tick replay by 1.3%](results/levels/#trade-offs). The allocation, two-thread queue and loopback recovery comparisons are separate earlier experiments.
 
 [Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp) · [Backtesting](backtest/README.md)
 
@@ -71,7 +71,7 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 
 ## Internals
 
-- One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Direct insertion is private. Best quotes are constant time. Resting and cancellation take O(log P) price lookup for P levels with average constant-time ID lookup. A sweep also visits each matched order.
+- One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Best quotes are constant time. Each side caches 64 price and map iterator pairs. Resting, cancellation and quantity increases use constant-time price lookup on a hit and O(log P) on a miss across P levels. ID lookup is constant time on average. A sweep visits each matched order.
 - Each FIFO entry stores only the active ID, side, price and remaining shares. The public order object keeps its own original quantity and fill history.
 - The [ID table](include/OrderIndex.hpp) grows at 25% occupancy, retaining its peak capacity. The book separately caches up to 4,096 detached orders and 4,096 empty price nodes per side. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
 - Call `processEvent` for an independently owned result or `processEventInto` to reuse a caller-owned trade vector. Consume or copy trades before reusing the same buffer.
@@ -89,10 +89,12 @@ cmake --build build-release --parallel
 ctest --test-dir build-release --output-on-failure
 ./build-release/book_bench 10000000 5 42 128
 ./build-release/book_reuse 10000000 5 42 128
+./build-release/book_reuse 1000000 5 917 1024 4096
 ./build-release/book_allocations --reuse
 ./build-release/book_allocations --primed
 ./build-release/book_allocations --fifo
 ./build-release/book_pipeline 1000000
+python3 bench/index_study.py --report results/levels/first results/levels/repeat
 python3 bench/index_study.py --report results/compact/first results/compact/repeat
 python3 bench/index_study.py --report results/index
 python3 bench/report.py results/dispatch reuse
@@ -102,4 +104,4 @@ bash bench/compare.sh d826a9c HEAD
 bash bench/profile.sh 4d032be c1ee4b6
 ```
 
-The benchmark arguments are event count, repetitions, seed and target order count. Set repetitions to zero for verification only. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.
+The direct replay arguments are event count, repetitions, seed, target order count and optional ticks per side (1–14,999, default 32). Set repetitions to zero for verification only. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.

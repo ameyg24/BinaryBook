@@ -86,7 +86,7 @@ bool OrderBook::cancelOrder(int orderId) {
     if (!found) return false;
     const auto node = found->order;
     auto remove = [&](auto& levels) {
-        auto level = levels.live.find(node->price);
+        auto level = levels.existing(node->price);
         recycle(level->second, found);
         levels.removeEmpty(level);
     };
@@ -111,8 +111,8 @@ bool OrderBook::modifyInto(int orderId, int newPriceCents, int newRemainingQuant
     if (node->price == newPriceCents) {
         // On the same level, only an increase gives up FIFO priority.
         if (newRemainingQuantity > node->remaining) {
-            auto& queue = node->side == Side::Buy ? bids_.live.at(newPriceCents)
-                                                  : asks_.live.at(newPriceCents);
+            auto& queue = node->side == Side::Buy ? bids_.existing(newPriceCents)->second
+                                                  : asks_.existing(newPriceCents)->second;
             queue.splice(queue.end(), queue, node);
         }
         node->remaining = newRemainingQuantity;

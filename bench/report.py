@@ -17,7 +17,7 @@ def compare(folder, prefix, variant="optimized"):
     keys = ["events", "seed", "depth", "limit", "market", "cancel", "modify",
             "accepted", "trades", "shares", "digest"]
     for row in base + opt:
-        if any(row[k] != base[0][k] for k in keys):
+        if row.get("ticks", 32) != base[0].get("ticks", 32) or any(row[k] != base[0][k] for k in keys):
             raise ValueError("Different workload or results")
         if sum(row[k] for k in ["limit", "market", "cancel", "modify"]) != row["events"]:
             raise ValueError("Inconsistent event counts")

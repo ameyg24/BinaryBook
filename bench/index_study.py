@@ -26,7 +26,7 @@ def pairs(builds, count):
             yield dict(pair=pair + 1, slot=slot + 1, variant=label), build
 
 
-def check(*batches):
+def check(*batches, workload=None):
     if not batches or any(len(batch) != 12 for batch in batches):
         raise ValueError("expected six pairs per batch")
     rows = [row for batch in batches for row in batch]
@@ -36,8 +36,12 @@ def check(*batches):
     for row, (position, _) in zip(rows, order * len(batches)):
         if any(str(row[k]) != str(v) for k, v in position.items()):
             raise ValueError("wrong trial order")
-        signature = tuple(row[k] for k in ("events", "seed", "depth", "limit", "market", "cancel",
-                                           "modify", "accepted", "trades", "shares", "digest"))
+        # Older binaries used a fixed 32 ticks per side and omitted this column.
+        inputs = tuple(int(row[k]) for k in ("events", "seed", "depth")) + (int(row.get("ticks", 32)),)
+        if workload is not None and inputs != workload:
+            raise ValueError("workload mismatch")
+        signature = inputs + tuple(row[k] for k in ("limit", "market", "cancel", "modify",
+                                                    "accepted", "trades", "shares", "digest"))
         if reference is None:
             reference = signature
         if signature != reference or row["accepted"] != row["events"]:
@@ -67,6 +71,11 @@ def check_allocations(counts):
     return totals
 
 
+STANDARD = {"primary": (10000000, 42, 128, 32), "deep": (1000000, 917, 1024, 32)}
+WIDE = {"wide": (1000000, 1287, 128, 512), "sparse": (1000000, 917, 1024, 4096)}
+VALUE = (1000000, 42, 128, 32)
+
+
 def report(directories):
     if len({d.resolve() for d in directories}) != len(directories):
         raise ValueError("duplicate measurement directory")
@@ -75,9 +84,12 @@ def report(directories):
         with (directory / (name + ".csv")).open() as stream:
             return list(csv.DictReader(stream))
 
-    for name in ("primary", "deep", "value"):
+    workloads = dict(STANDARD, value=VALUE)
+    if any((d / (name + ".csv")).exists() for d in directories for name in WIDE):
+        workloads.update(WIDE)
+    for name, workload in workloads.items():
         print(name)
-        check(*(read(d, name) for d in directories))
+        check(*(read(d, name) for d in directories), workload=workload)
 
     counts = [check_allocations(read(d, "allocations")) for d in directories]
     if any(totals != counts[0] for totals in counts):
@@ -86,18 +98,21 @@ def report(directories):
         print(f"{variant} {calls} scalar new calls, {size} requested bytes in {events} events")
 
 
-def study(builds, out):
+def study(builds, out, wide=False):
     out.mkdir(parents=True, exist_ok=False)
-    for name, events, seed, depth in (("primary", 10000000, 42, 128), ("deep", 1000000, 917, 1024)):
+    workloads = dict(STANDARD)
+    if wide:
+        workloads.update(WIDE)
+    for name, workload in workloads.items():
+        events, seed, depth, ticks = workload
         rows = []
         for tag, build in pairs(builds, 6):
-            sample, = run(build, "book_reuse", events, 1, seed, depth)
-            if tuple(map(int, (sample["events"], sample["seed"], sample["depth"]))) != (events, seed, depth):
-                raise ValueError("workload mismatch")
+            extra = [] if ticks == 32 else [ticks]
+            sample, = run(build, "book_reuse", events, 1, seed, depth, *extra)
             rows.append(dict(**tag, **sample))
         save(out / (name + ".csv"), rows)
         print(name, flush=True)
-        check(rows)
+        check(rows, workload=workload)
 
     allocations = []
     for tag, build in pairs(builds, 4):
@@ -120,22 +135,23 @@ def study(builds, out):
             profiles.extend(dict(**tag, **r) for r in trials)
     save(out / "value.csv", value)
     save(out / "profiles_repeat.csv", profiles)
-    check(value)
+    check(value, workload=VALUE)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("control", type=Path, nargs="?")
     parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--wide", action="store_true", help="also measure 512 and 4096 ticks per side")
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--out", type=Path, help="new measurements directory")
     modes.add_argument("--report", type=Path, nargs="+", help="validate and pool matching runs")
     opts = parser.parse_args()
     if opts.report:
-        if opts.control or opts.candidate:
+        if opts.control or opts.candidate or opts.wide:
             parser.error("--report only takes results directories")
         report(opts.report)
     else:
         if not opts.control or not opts.candidate:
             parser.error("--out requires control and candidate build directories")
-        study([("control", opts.control), ("candidate", opts.candidate)], opts.out)
+        study([("control", opts.control), ("candidate", opts.candidate)], opts.out, opts.wide)
