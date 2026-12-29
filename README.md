@@ -7,10 +7,13 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 | [Single-threaded matching](results/levels/), 10M synthetic events on Apple M4 | 26.11M events/s | **29.89M events/s (+14.5%)** |
 | [p99 and p99.9 dispatch time](results/levels/#direct-matching), same workload | 125 / 167 ns | 84 / 166 ns |
 | [Requested allocation bytes](results/compact/#allocation-cost), 1M events from empty | 28,816 | **26,768 (−7.1%)** |
-| [Two-thread replay](results/dispatch/#two-thread-replay), mutex vs SPSC | 4.52M events/s | **18.46M events/s (4.08×)** |
+| [Two-thread replay](results/drain/), 1M events, single pop vs in-place SPSC | 22.66M events/s | **26.68M events/s (+17.7%)** |
+| [Enqueue attempt to result, p99](results/drain/#backpressure-and-latency), same workload | 60.77 µs | **46.08 µs** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
-Caching active price levels beat the [compact FIFO baseline](results/compact/) in all 12 direct replay pairs at 32 ticks per side. Each run reused the output vector and produced identical trades and final books. The p99 difference is one timer tick. The cache adds 2 KiB per book on this build and [slowed the 4,096-tick replay by 1.3%](results/levels/#trade-offs). The allocation, two-thread queue and loopback recovery comparisons are separate earlier experiments.
+Caching active price levels beat the [compact FIFO baseline](results/compact/) in all 12 direct replay pairs at 32 ticks per side. Each run reused the output vector and produced identical trades and final books. The p99 difference is one timer tick. The cache adds 2 KiB per book on this build and [slowed the 4,096-tick replay by 1.3%](results/levels/#trade-offs). The allocation and loopback comparisons are separate earlier experiments.
+
+The [two-thread benchmark](results/drain/) processed up to 128 available events in place and beat single-event consumption in 23 of 24 pairs. Producers retried a full queue 52% more often in the latency profile. The 10M-event follow-up reached 25.84M events/s. Neither test used sockets.
 
 [Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp) · [Backtesting](backtest/README.md)
 
@@ -75,7 +78,7 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 - Each FIFO entry stores only the active ID, side, price and remaining shares. The public order object keeps its own original quantity and fill history.
 - The [ID table](include/OrderIndex.hpp) grows at 25% occupancy, retaining its peak capacity. The book separately caches up to 4,096 detached orders and 4,096 empty price nodes per side. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
 - Call `processEvent` for an independently owned result or `processEventInto` to reuse a caller-owned trade vector. Consume or copy trades before reusing the same buffer.
-- The [two-thread replay](bench/pipeline.cpp) hands off events over a bounded [single-producer, single-consumer queue](include/EventRing.hpp). Only the consumer mutates the book. A full queue makes the producer retry. The default CLI still dispatches directly.
+- The [two-thread replay](bench/pipeline.cpp) hands off events over a bounded [single-producer, single-consumer queue](include/EventRing.hpp). Only the consumer mutates the book. It can copy one event or process an available prefix in place and release the slots together. The producer retries when full. The default CLI still dispatches directly.
 - The test model uses sorted vectors and linear searches. It checks ordered trades, acceptance, book size, prices and FIFO state. Tests cover invalid inputs, retries, partial fills, cancellations and repeated 5,000-order sweeps.
 - The POSIX feed demo builds a journal from one engine, then runs a publisher and a subscriber on separate threads in one process. A TCP snapshot initializes the subscriber. UDP increments replace absolute quantities by side and price, with zero deleting a level. The [subscriber](net/Recovery.hpp) applies contiguous updates immediately and buffers out-of-order arrivals within a 16-update batch. On the final sequence or an idle timeout, it requests each missing range over TCP. Tests cover all 65,536 loss patterns for one ordered batch and targeted cases with duplication and reordering.
 
@@ -94,6 +97,8 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/book_allocations --primed
 ./build-release/book_allocations --fifo
 ./build-release/book_pipeline 1000000
+./build-release/book_pipeline 1000000 --drain 128
+python3 bench/drain_report.py results/drain/first results/drain/repeat results/drain/third results/drain/fourth
 python3 bench/index_study.py --report results/levels/first results/levels/repeat
 python3 bench/index_study.py --report results/compact/first results/compact/repeat
 python3 bench/index_study.py --report results/index
@@ -104,4 +109,4 @@ bash bench/compare.sh d826a9c HEAD
 bash bench/profile.sh 4d032be c1ee4b6
 ```
 
-The direct replay arguments are event count, repetitions, seed, target order count and optional ticks per side (1–14,999, default 32). Set repetitions to zero for verification only. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.
+The direct replay arguments are event count, repetitions, seed, target order count and optional ticks per side (1–14,999, default 32). Set repetitions to zero for verification only. The pipeline defaults to comparing mutex and SPSC queues. Use `--drain N` (1–1,024) to compare single-event and in-place SPSC consumption. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.

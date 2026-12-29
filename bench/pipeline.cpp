@@ -2,14 +2,16 @@
 #include "Replay.hpp"
 #include "Summary.hpp"
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 
-// Same storage, copy, backpressure and retry policy as the SPSC ring.
+// Control for the original one-at-a-time SPSC benchmark.
 template<std::size_t Capacity>
 class MutexRing {
     std::array<Event, Capacity> events_{};
@@ -37,39 +39,75 @@ struct Trial {
     Summary summary;
     std::vector<RestingOrder> book;
     std::int64_t ns{};
+    std::size_t full{}, releases{};
+    std::int64_t p50{}, p99{}, p999{};
 };
 
-template<class Queue>
-Trial run(const Events& events) {
+template<class Queue, bool InPlace = false, bool Profile = false>
+Trial run(const Events& events, std::size_t limit = 1) {
     Queue queue;
     MatchingEngine engine;
     Trial trial;
     EventResult result{};
     std::atomic<bool> finished{}, abort{};
+    // Separate pass only. Each producer timestamp is published by the same
+    // release/acquire edge as its event and is never overwritten.
+    std::vector<Clock::time_point> starts(Profile ? events.size() : 0);
+    std::vector<std::int64_t> samples(Profile ? events.size() : 0);
     const auto begin = Clock::now();
     std::thread producer([&] {
+        std::size_t retries = 0;
         for (const auto& event : events) {
+            if constexpr (Profile) starts[event.sequenceNumber - 1] = Clock::now();
             while (!queue.tryPush(event)) {
+                if constexpr (Profile) ++retries;
                 if (abort.load(std::memory_order_acquire)) return;
                 std::this_thread::yield();
             }
         }
+        if constexpr (Profile) trial.full = retries;
         finished.store(true, std::memory_order_release);
     });
     try {
-        Event event{};
-        for (;;) {
-            if (!queue.tryPop(event)) {
-                if (!finished.load(std::memory_order_acquire)) {
-                    std::this_thread::yield();
-                    continue;
-                }
-                // A final push could have raced with our first empty check.
-                if (!queue.tryPop(event)) break;
-            }
+        std::size_t next = 0;
+        auto match = [&](const Event& event) {
             engine.processEventInto(event, result);
             trial.summary.consume(result);
+            if constexpr (Profile) {
+                const auto end = Clock::now();
+                if (next >= samples.size() || event.sequenceNumber != next + 1)
+                    throw std::runtime_error("out-of-order pipeline event");
+                samples[next] = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    end - starts[next]).count();
+                ++next;
+            }
+        };
+        // Keep the original single-event control's reusable scratch space.
+        Event copied{};
+        auto consume = [&] {
+            if constexpr (InPlace) {
+                return queue.consumeUpTo(limit, match) != 0;
+            } else {
+                if (!queue.tryPop(copied)) return false;
+                match(copied);
+                return true;
+            }
+        };
+        for (;;) {
+            if (consume()) {
+                if constexpr (Profile) ++trial.releases;
+                continue;
+            }
+            if (!finished.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+                continue;
+            }
+            // A final push could have raced with our first empty check.
+            if (!consume()) break;
+            if constexpr (Profile) ++trial.releases;
         }
+        if constexpr (Profile)
+            if (next != samples.size()) throw std::runtime_error("incomplete pipeline");
     } catch (...) {
         abort.store(true, std::memory_order_release);
         producer.join();
@@ -78,10 +116,27 @@ Trial run(const Events& events) {
     producer.join();
     trial.ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count();
     trial.book = engine.book().snapshot();
+    if constexpr (Profile) {
+        std::sort(samples.begin(), samples.end());
+        auto percentile = [&](std::size_t k) { return samples[(samples.size() * k - 1) / 1000]; };
+        trial.p50 = percentile(500);
+        trial.p99 = percentile(990);
+        trial.p999 = percentile(999);
+    }
     return trial;
 }
 
 int main(int argc, char** argv) try {
+    const bool drain = argc == 4 && std::string_view(argv[2]) == "--drain";
+    if (argc > 2 && !drain) throw std::invalid_argument("usage: book_pipeline [events [--drain limit]]");
+    std::size_t limit = 1;
+    if (drain) {
+        const std::string_view arg(argv[3]);
+        const char* last = arg.data() + arg.size();
+        const auto [end, error] = std::from_chars(arg.data(), last, limit);
+        if (error != std::errc{} || end != last || !limit || limit > capacity)
+            throw std::invalid_argument("invalid drain limit");
+    }
     const auto n = argc > 1 ? std::stoull(argv[1]) : 1000000;
     const auto events = generateEvents(n, 42, 128);
     verifyReplay(events, n <= 20000);
@@ -89,16 +144,37 @@ int main(int argc, char** argv) try {
     Summary expected;
     for (const auto& event : events) expected.consume(reference.processEvent(event));
     const auto book = reference.book().snapshot();
-    std::cout << "run,queue,capacity,events,accepted,trades,shares,result_digest,elapsed_ns\n";
-    for (int i = 1; i <= 5; ++i) {
+    auto verify = [&](const Trial& t) {
+        if (t.summary != expected || t.book != book || t.summary.accepted != n)
+            throw std::runtime_error("pipeline diverged from sequential replay");
+    };
+    std::cout << "run,queue,capacity,events,accepted,trades,shares,result_digest,elapsed_ns";
+    if (drain) std::cout << ",limit,combined_digest,full_retries,releases,p50_ns,p99_ns,p999_ns";
+    std::cout << '\n';
+    for (int i = 1; i <= (drain ? 6 : 5); ++i) {
         for (int j = 0; j < 2; ++j) {
-            const bool spsc = (i + j) % 2 == 0;
-            auto t = spsc ? run<EventRing<capacity>>(events) : run<MutexRing<capacity>>(events);
-            if (t.summary != expected || t.book != book || t.summary.accepted != n)
-                throw std::runtime_error("pipeline diverged from sequential replay");
-            std::cout << i << ',' << (spsc ? "spsc" : "mutex") << ',' << capacity << ',' << n
+            const bool single = (i + j) % 2 == 0;
+            const char* name = single ? "spsc" : (drain ? "drain" : "mutex");
+            auto t = single ? run<EventRing<capacity>>(events)
+                            : drain ? run<EventRing<capacity>, true>(events, limit)
+                                    : run<MutexRing<capacity>>(events);
+            verify(t);
+            std::cout << i << ',' << name << ',' << capacity << ',' << n
                       << ',' << t.summary.accepted << ',' << t.summary.trades << ',' << t.summary.volume
-                      << ',' << t.summary.digest << ',' << t.ns << '\n';
+                      << ',' << t.summary.digest << ',' << t.ns;
+            if (drain) {
+                auto profile = single ? run<EventRing<capacity>, false, true>(events)
+                                      : run<EventRing<capacity>, true, true>(events, limit);
+                verify(profile);
+                for (const auto& order : t.book) {
+                    t.summary.mix(order.id); t.summary.mix(int(order.side));
+                    t.summary.mix(order.price); t.summary.mix(order.remaining);
+                }
+                std::cout << ',' << (single ? 1 : limit) << ',' << t.summary.digest
+                          << ',' << profile.full << ',' << profile.releases
+                          << ',' << profile.p50 << ',' << profile.p99 << ',' << profile.p999;
+            }
+            std::cout << '\n';
         }
     }
 } catch (const std::exception& ex) {
