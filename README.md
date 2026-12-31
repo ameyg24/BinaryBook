@@ -4,6 +4,7 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 
 | Experiment | Baseline | Result |
 | --- | ---: | ---: |
+| [Peak replay memory](results/event-size/), 10M synthetic events on Apple M4 | 562.04 MB | **482.05 MB (−14.23%)** |
 | [Single-threaded matching](results/reprice/), 10M synthetic events on Apple M4 | 29.90M events/s | **31.40M events/s (+5.0%)** |
 | [Median p99 and p99.9 dispatch time](results/reprice/#direct-matching), same workload | 84 / 145.5 ns | 84 / 145.5 ns |
 | [Requested allocation bytes](results/compact/#allocation-cost), 1M events from empty | 28,816 | **26,768 (−7.1%)** |
@@ -11,7 +12,9 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 | [Enqueue attempt to result, p99](results/drain/#backpressure-and-latency), same workload | 60.77 µs | **46.08 µs** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
-Moving resting orders directly between price queues beat the [cached price-level baseline](results/levels/) in all 12 direct replay pairs. The 10M-event input had 968,790 price changes and none triggered trades. On a [separate 1M-event input](results/reprice/#marketable-replacements) with 38,212 price changes that traded, the gain was 2.5%. All comparisons checked trades and final books. Allocation, queue and loopback results come from separate experiments.
+The [memory experiment](results/event-size/) reduced each event from 48 to 40 bytes. Peak resident memory includes the input, verification and latency samples. Throughput moved from 31.75M to 31.65M events/s with unchanged 84 ns p99 in this comparison.
+
+In the earlier [matching experiment](results/reprice/), moving resting orders directly between price queues beat the [cached price-level baseline](results/levels/) in all 12 direct replay pairs. The 10M-event input had 968,790 price changes and none triggered trades. On a [separate 1M-event input](results/reprice/#marketable-replacements) with 38,212 price changes that traded, the gain was 2.5%. All comparisons checked trades and final books. Allocation, queue and loopback results come from separate experiments.
 
 The [two-thread benchmark](results/drain/) processed up to 128 available events in place and beat single-event consumption in 23 of 24 pairs. Producers retried a full queue 52% more often in the latency profile. The 10M-event follow-up reached 25.84M events/s. Neither test used sockets.
 
@@ -74,6 +77,7 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 
 ## Internals
 
+- [Replay events](results/event-size/) use 16-bit tags for side and order type. With Apple Clang 17 on arm64 this saves eight bytes per event and 8 KiB in the 1,024-slot ring. Sequence numbers, IDs, prices and quantities keep their original widths. Rebuild all C++ clients when changing layouts.
 - One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Best quotes are constant time. Each side caches 64 price and map iterator pairs. Resting, cancellation and quantity increases use constant-time price lookup on a hit and O(log P) on a miss across P levels. ID lookup is constant time on average. A sweep visits each matched order.
 - Each FIFO entry stores only the active ID, side, price and remaining shares. The public order object keeps its own original quantity and fill history.
 - A price change that cannot trade moves the existing list node to the back of the new price queue. Its iterator stays valid in the ID index. A replacement at or through the best opposite quote goes through matching.
@@ -100,6 +104,7 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/book_pipeline 1000000
 ./build-release/book_pipeline 1000000 --drain 128
 python3 bench/drain_report.py results/drain/first results/drain/repeat results/drain/third results/drain/fourth
+python3 bench/index_study.py --report results/event-size/first results/event-size/repeat
 python3 bench/index_study.py --report results/reprice/first results/reprice/repeat
 python3 bench/index_study.py --report results/levels/first results/levels/repeat
 python3 bench/index_study.py --report results/compact/first results/compact/repeat

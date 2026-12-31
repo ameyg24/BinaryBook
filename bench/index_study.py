@@ -2,15 +2,27 @@
 import argparse
 import csv
 import io
+import sys
 from pathlib import Path
 from statistics import median
 import subprocess
 
 
-def run(build, program, *args):
-    result = subprocess.run([str(build.resolve() / program), *map(str, args)],
-                            stdout=subprocess.PIPE, text=True, check=True)
-    return list(csv.DictReader(io.StringIO(result.stdout)))
+def run(build, program, *args, rss=False):
+    command = [str(build.resolve() / program), *map(str, args)]
+    if rss:
+        # Darwin reports bytes. Other time implementations use different units.
+        command = ["/usr/bin/time", "-l", *command]
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True,
+                            stderr=subprocess.PIPE if rss else None)
+    rows = list(csv.DictReader(io.StringIO(result.stdout)))
+    if rss:
+        # One fresh process per sample. The high water mark includes verification.
+        sample, = rows
+        peak, = [int(line.split()[0]) for line in result.stderr.splitlines()
+                 if line.strip().endswith("maximum resident set size")]
+        sample["peak_rss_bytes"] = peak
+    return rows
 
 
 def save(path, rows):
@@ -55,6 +67,14 @@ def check(*batches, workload=None):
     a, b = speeds["control"], speeds["candidate"]
     print(f"median throughput change {(median(b)/median(a)-1)*100:.2f}%, "
           f"faster in {sum(y > x for x, y in zip(a, b))} of {len(a)} pairs")
+    if any("peak_rss_bytes" in row for row in rows):
+        before, after = [[int(r["peak_rss_bytes"]) for r in rows if r["variant"] == v]
+                         for v in ("control", "candidate")]
+        if min(before + after) <= 0:
+            raise ValueError("invalid peak RSS")
+        print(f"median peak RSS {median(before)} -> {median(after)} bytes "
+              f"({(median(after)/median(before)-1)*100:+.2f}%), "
+              f"lower in {sum(y < x for x, y in zip(before, after))} of {len(before)} pairs")
 
 
 def check_allocations(counts):
@@ -98,7 +118,7 @@ def report(directories):
         print(f"{variant} {calls} scalar new calls, {size} requested bytes in {events} events")
 
 
-def study(builds, out, wide=False):
+def study(builds, out, wide=False, rss=False):
     out.mkdir(parents=True, exist_ok=False)
     workloads = dict(STANDARD)
     if wide:
@@ -108,7 +128,7 @@ def study(builds, out, wide=False):
         rows = []
         for tag, build in pairs(builds, 6):
             extra = [] if ticks == 32 else [ticks]
-            sample, = run(build, "book_reuse", events, 1, seed, depth, *extra)
+            sample, = run(build, "book_reuse", events, 1, seed, depth, *extra, rss=rss)
             rows.append(dict(**tag, **sample))
         save(out / (name + ".csv"), rows)
         print(name, flush=True)
@@ -128,7 +148,7 @@ def study(builds, out, wide=False):
     # Follow-up after observing variable multi-fill tails in the initial profile.
     profiles, value = [], []
     for tag, build in pairs(builds, 6):
-        trial, = run(build, "book_bench", 1000000, 1, 42, 128)
+        trial, = run(build, "book_bench", 1000000, 1, 42, 128, rss=rss)
         value.append(dict(**tag, **trial))
         if tag["pair"] <= 4:
             trials = run(build, "book_profile", 1000000)
@@ -143,15 +163,18 @@ if __name__ == "__main__":
     parser.add_argument("control", type=Path, nargs="?")
     parser.add_argument("candidate", type=Path, nargs="?")
     parser.add_argument("--wide", action="store_true", help="also measure 512 and 4096 ticks per side")
+    parser.add_argument("--rss", action="store_true", help="record peak resident bytes for each replay on macOS")
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--out", type=Path, help="new measurements directory")
     modes.add_argument("--report", type=Path, nargs="+", help="validate and pool matching runs")
     opts = parser.parse_args()
     if opts.report:
-        if opts.control or opts.candidate or opts.wide:
+        if opts.control or opts.candidate or opts.wide or opts.rss:
             parser.error("--report only takes results directories")
         report(opts.report)
     else:
         if not opts.control or not opts.candidate:
             parser.error("--out requires control and candidate build directories")
-        study([("control", opts.control), ("candidate", opts.candidate)], opts.out, opts.wide)
+        if opts.rss and sys.platform != "darwin":
+            parser.error("--rss requires macOS /usr/bin/time -l")
+        study([("control", opts.control), ("candidate", opts.candidate)], opts.out, opts.wide, opts.rss)

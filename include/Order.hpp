@@ -1,11 +1,14 @@
 #pragma once
+#include <cstdint>
 
-enum class Side {
+// These tags are optional in each replay event. Keep the integer price,
+// quantity and ID fields at full width.
+enum class Side : std::int16_t {
     Buy,
     Sell
 };
 
-enum class OrderType {
+enum class OrderType : std::int16_t {
     Limit,
     Market
 };

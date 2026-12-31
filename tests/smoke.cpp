@@ -1,4 +1,5 @@
 #include "Event.hpp"
+#include "EventCsv.hpp"
 #include "MatchingEngine.hpp"
 #include "Order.hpp"
 #include "OrderBook.hpp"
@@ -344,6 +345,46 @@ void testEventValidation() {
     assert(!isValidEvent({3, EventType::Modify, 101, {}, OrderType::Limit, 15000, 10}));
 }
 
+void testEventFields() {
+    // The CSV parser must reject numeric aliases before an integer can
+    // narrow to a valid side or order type.
+    for (auto row : {"1,ADD,1,65536,LIMIT,10,1", "1,ADD,1,SELL,65537,0,1"}) {
+        try {
+            csv::parse(row);
+            assert(false && "accepted an invalid tag");
+        } catch (const std::invalid_argument&) {}
+    }
+
+    MatchingEngine engine;
+    const auto bid = csv::parse("1,ADD,2147483647,BUY,LIMIT,120000,90000");
+    assert(engine.processEvent(bid).accepted);
+    auto ask = csv::parse("2,ADD,100000,SELL,LIMIT,120000,80000");
+    const auto invalid = [&](Event event) {
+        event.sequenceNumber = engine.lastSequence() + 1;
+        assert(!isValidEvent(event));
+        auto result = engine.processEvent(event);
+        assert(!result.accepted && result.trades.empty());
+        assert(engine.lastSequence() == event.sequenceNumber);
+        assert(engine.book().getOrderCount() == 1);
+    };
+    for (int code : {-32768, -1, 2, 256, 32767}) {
+        auto bad = ask;
+        bad.side = static_cast<Side>(code);
+        invalid(bad);
+        bad = ask;
+        bad.orderType = static_cast<OrderType>(code);
+        invalid(bad);
+    }
+    ask.sequenceNumber = engine.lastSequence() + 1;
+    const auto result = engine.processEvent(ask);
+    assert(result.accepted && result.trades.size() == 1);
+    const auto& trade = result.trades.front();
+    assert(trade.buyerOrderId == 2147483647 && trade.sellerOrderId == 100000);
+    assert(trade.priceCents == 120000 && trade.quantity == 80000);
+    const auto snapshot = engine.book().snapshot();
+    assert(snapshot.size() == 1 && snapshot.front().remaining == 10000);
+}
+
 void testEventDispatch() {
     MatchingEngine engine;
     const auto bid = engine.processEvent({1, EventType::Add, 101, Side::Buy, OrderType::Limit, 15000, 10});
@@ -419,6 +460,7 @@ int main() {
     testBurstReuse();
     testSequencing();
     testEventDispatch();
+    testEventFields();
     testEventValidation();
     testOrder();
     testQuantityReductions();
