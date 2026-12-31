@@ -4,14 +4,14 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 
 | Experiment | Baseline | Result |
 | --- | ---: | ---: |
-| [Single-threaded matching](results/levels/), 10M synthetic events on Apple M4 | 26.11M events/s | **29.89M events/s (+14.5%)** |
-| [p99 and p99.9 dispatch time](results/levels/#direct-matching), same workload | 125 / 167 ns | 84 / 166 ns |
+| [Single-threaded matching](results/reprice/), 10M synthetic events on Apple M4 | 29.90M events/s | **31.40M events/s (+5.0%)** |
+| [Median p99 and p99.9 dispatch time](results/reprice/#direct-matching), same workload | 84 / 145.5 ns | 84 / 145.5 ns |
 | [Requested allocation bytes](results/compact/#allocation-cost), 1M events from empty | 28,816 | **26,768 (−7.1%)** |
 | [Two-thread replay](results/drain/), 1M events, single pop vs in-place SPSC | 22.66M events/s | **26.68M events/s (+17.7%)** |
 | [Enqueue attempt to result, p99](results/drain/#backpressure-and-latency), same workload | 60.77 µs | **46.08 µs** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
-Caching active price levels beat the [compact FIFO baseline](results/compact/) in all 12 direct replay pairs at 32 ticks per side. Each run reused the output vector and produced identical trades and final books. The p99 difference is one timer tick. The cache adds 2 KiB per book on this build and [slowed the 4,096-tick replay by 1.3%](results/levels/#trade-offs). The allocation and loopback comparisons are separate earlier experiments.
+Moving resting orders directly between price queues beat the [cached price-level baseline](results/levels/) in all 12 direct replay pairs. The 10M-event input had 968,790 price changes and none triggered trades. On a [separate 1M-event input](results/reprice/#marketable-replacements) with 38,212 price changes that traded, the gain was 2.5%. All comparisons checked trades and final books. Allocation, queue and loopback results come from separate experiments.
 
 The [two-thread benchmark](results/drain/) processed up to 128 available events in place and beat single-event consumption in 23 of 24 pairs. Producers retried a full queue 52% more often in the latency profile. The 10M-event follow-up reached 25.84M events/s. Neither test used sockets.
 
@@ -76,6 +76,7 @@ The CLI stops at a malformed CSV row or sequence discontinuity. It reports an en
 
 - One writer owns two ordered price maps, FIFO lists and an ID index of stable list iterators. Best quotes are constant time. Each side caches 64 price and map iterator pairs. Resting, cancellation and quantity increases use constant-time price lookup on a hit and O(log P) on a miss across P levels. ID lookup is constant time on average. A sweep visits each matched order.
 - Each FIFO entry stores only the active ID, side, price and remaining shares. The public order object keeps its own original quantity and fill history.
+- A price change that cannot trade moves the existing list node to the back of the new price queue. Its iterator stays valid in the ID index. A replacement at or through the best opposite quote goes through matching.
 - The [ID table](include/OrderIndex.hpp) grows at 25% occupancy, retaining its peak capacity. The book separately caches up to 4,096 detached orders and 4,096 empty price nodes per side. Splicing a node between equal-allocator lists preserves iterator validity. Removing a filled or cancelled order removes its active ID. Same-price increases can move within their queue because a resting book is uncrossed.
 - Call `processEvent` for an independently owned result or `processEventInto` to reuse a caller-owned trade vector. Consume or copy trades before reusing the same buffer.
 - The [two-thread replay](bench/pipeline.cpp) hands off events over a bounded [single-producer, single-consumer queue](include/EventRing.hpp). Only the consumer mutates the book. It can copy one event or process an available prefix in place and release the slots together. The producer retries when full. The default CLI still dispatches directly.
@@ -99,6 +100,7 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/book_pipeline 1000000
 ./build-release/book_pipeline 1000000 --drain 128
 python3 bench/drain_report.py results/drain/first results/drain/repeat results/drain/third results/drain/fourth
+python3 bench/index_study.py --report results/reprice/first results/reprice/repeat
 python3 bench/index_study.py --report results/levels/first results/levels/repeat
 python3 bench/index_study.py --report results/compact/first results/compact/repeat
 python3 bench/index_study.py --report results/index

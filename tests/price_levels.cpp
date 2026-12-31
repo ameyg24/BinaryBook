@@ -43,6 +43,32 @@ void collisions(Side side) {
     assert(book.cancelOrder(9) && book.cancelOrder(8));
 }
 
+void reprice(Side side) {
+    const auto opposite = side == Side::Buy ? Side::Sell : Side::Buy;
+    const int step = side == Side::Buy ? 1 : -1;
+    const int old = 100 - step, better = 100 + step, touch = 100 + 2 * step;
+    // Leave a peer at the source, then move the last order. The reference
+    // checks every queue position and both result APIs after each request.
+    verifyReplay({
+        {1, EventType::Add, 1, side, OrderType::Limit, old, 10},
+        {2, EventType::Add, 2, side, OrderType::Limit, old, 20},
+        {3, EventType::Add, 3, side, OrderType::Limit, 100, 30},
+        {4, EventType::Add, 4, opposite, OrderType::Limit, touch, 8},
+        {5, EventType::Modify, 1, {}, {}, 100, 5},
+        {6, EventType::Modify, 2, {}, {}, better, 7},
+        {7, EventType::Add, 2, side, OrderType::Limit, old, 3}, // still active
+        {8, EventType::Cancel, 1, {}, {}, {}, {}},
+        {9, EventType::Modify, 2, {}, {}, touch, 12}, // equal price crosses, 4 rest
+        {10, EventType::Modify, 2, {}, {}, old, 3},
+        {11, EventType::Add, 5, opposite, OrderType::Limit, touch, 9},
+        {12, EventType::Modify, 2, {}, {}, touch + step, 3}, // through the quote
+        {13, EventType::Cancel, 2, {}, {}, {}, {}}, // fully filled
+        {14, EventType::Cancel, 3, {}, {}, {}, {}},
+        {15, EventType::Modify, 5, {}, {}, 100, 4}, // empty opposite side
+        {16, EventType::Cancel, 5, {}, {}, {}, {}}
+    }, true);
+}
+
 void overflow(Side side) {
     // More distinct levels than the detached node cache can hold. The
     // next pass touches the levels that were erased outright first.
@@ -66,6 +92,7 @@ void overflow(Side side) {
 int main() {
     for (Side side : {Side::Buy, Side::Sell}) {
         collisions(side);
+        reprice(side);
         overflow(side);
     }
     for (int ticks : {1, 512, 14999})

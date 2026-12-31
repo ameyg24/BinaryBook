@@ -118,7 +118,25 @@ bool OrderBook::modifyInto(int orderId, int newPriceCents, int newRemainingQuant
         node->remaining = newRemainingQuantity;
         return true;
     }
-    const Side side = node->side; // The node can be recycled during cancellation.
+    const Side side = node->side;
+    const bool buy = side == Side::Buy;
+    const auto opposite = buy ? getBestAsk() : getBestBid();
+    if (!opposite || (buy ? newPriceCents < *opposite : newPriceCents > *opposite)) {
+        // A passive replacement loses priority but keeps its ID and list
+        // iterator. Inserting a destination level preserves the source iterator.
+        auto moveToBack = [&](auto& levels) {
+            auto source = levels.existing(node->price);
+            auto& destination = levels.atOrCreate(newPriceCents);
+            destination.splice(destination.end(), source->second, node);
+            node->price = newPriceCents;
+            node->remaining = newRemainingQuantity;
+            levels.removeEmpty(source);
+        };
+        if (buy) moveToBack(bids_);
+        else moveToBack(asks_);
+        return true;
+    }
+    // A marketable replacement can fill, so remove its ID before matching.
     cancelOrder(orderId);
     return matchInto(orderId, side, OrderType::Limit, newPriceCents, newRemainingQuantity, trades);
 }
