@@ -8,7 +8,7 @@
 #include <utility>
 
 // Exactly one producer and one consumer. Each owns its cursor and caches
-// the last observed peer cursor. Only a full/empty boundary needs a refresh.
+// the last observed peer cursor. Refresh at the admission or empty boundary.
 template<std::size_t Capacity>
 class EventRing {
     static_assert(std::has_single_bit(Capacity));
@@ -30,10 +30,20 @@ class EventRing {
 
 public:
     bool tryPush(const Event& event) noexcept {
+        return tryPushBelow(event, Capacity);
+    }
+
+    // Producer only. Bound published but unreleased events, including any
+    // prefix the consumer is visiting. Zero pauses admission. The producer
+    // can change the bound between pushes without resizing or dropping data.
+    bool tryPushBelow(const Event& event, std::size_t maxPending) noexcept {
+        const auto limit = std::min(maxPending, Capacity);
         const auto tail = writer_.index.load(std::memory_order_relaxed);
-        if (tail - writer_.peer == Capacity) {
+        // A cached head can only overestimate occupancy. A newly lowered
+        // limit can be smaller than the number of events already pending.
+        if (tail - writer_.peer >= limit) {
             writer_.peer = reader_.index.load(std::memory_order_acquire);
-            if (tail - writer_.peer == Capacity) return false;
+            if (tail - writer_.peer >= limit) return false;
         }
         events_[tail & (Capacity - 1)] = event;
         // Publish only after all fields in this slot have been written.

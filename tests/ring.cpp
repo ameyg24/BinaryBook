@@ -59,12 +59,47 @@ void interruptedDrain() {
     assert(next == 7 && ring.consumeUpTo(4, visit) == 0);
 }
 
-void concurrentDrain() {
+void admissionLimit() {
+    EventRing<4> ring;
+    assert(!ring.tryPushBelow(sample(1), 0));
+    for (int i = 1; i <= 4; ++i) assert(ring.tryPush(sample(i)));
+    assert(!ring.tryPushBelow(sample(5), std::numeric_limits<std::size_t>::max()));
+
+    // Lower the bound while four events are outstanding. The ring keeps
+    // all four, and waits for occupancy to drop strictly below two.
+    int next = 1;
+    auto visit = [&](const Event& e) { checkEvent(e, next++); };
+    assert(ring.consumeUpTo(1, visit) == 1);
+    assert(!ring.tryPushBelow(sample(5), 2));
+    assert(ring.consumeUpTo(1, visit) == 1);
+    assert(!ring.tryPushBelow(sample(5), 2));
+    assert(ring.consumeUpTo(1, visit) == 1);
+    assert(ring.tryPushBelow(sample(5), 2));
+    assert(!ring.tryPushBelow(sample(6), 2));
+    // The cached publication ends at event 4. Refresh it on the next drain.
+    assert(ring.consumeUpTo(2, visit) == 1);
+    assert(ring.tryPushBelow(sample(6), 2));
+    assert(ring.consumeUpTo(2, [&](const Event& e) {
+        // Both slots count until the entire prefix is released.
+        assert(!ring.tryPushBelow(sample(7), 2));
+        visit(e);
+    }) == 2);
+    assert(ring.tryPushBelow(sample(7), 1));
+    assert(!ring.tryPushBelow(sample(8), 1));
+    assert(ring.tryPush(sample(8)));
+    assert(ring.consumeUpTo(4, visit) == 2 && next == 9);
+}
+
+void concurrentDrain(bool limitPending) {
     EventRing<16> ring;
     constexpr int count = 100003;
     std::thread producer([&] {
-        for (int i = 1; i <= count; ++i)
-            while (!ring.tryPush(sample(i))) std::this_thread::yield();
+        for (int i = 1; i <= count; ++i) {
+            const auto event = sample(i);
+            // Change the limit across wraparound, including one outstanding event.
+            while (!(limitPending ? ring.tryPushBelow(event, 1 + i % 11) : ring.tryPush(event)))
+                std::this_thread::yield();
+        }
     });
     int next = 1;
     while (next <= count) {
@@ -85,7 +120,9 @@ void concurrentDrain() {
 int main() {
     boundedDrain();
     interruptedDrain();
-    concurrentDrain();
+    admissionLimit();
+    concurrentDrain(false);
+    concurrentDrain(true);
     EventRing<2> ring;
     Event out{};
     assert(!ring.tryPop(out));

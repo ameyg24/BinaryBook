@@ -9,14 +9,15 @@ A single-instrument C++20 matching engine with deterministic replay, a loopback 
 | [Median p99 and p99.9 dispatch time](results/reprice/#direct-matching), same workload | 84 / 145.5 ns | 84 / 145.5 ns |
 | [Requested allocation bytes](results/compact/#allocation-cost), 1M events from empty | 28,816 | **26,768 (−7.1%)** |
 | [Two-thread replay](results/drain/), 1M events, single pop vs in-place SPSC | 22.66M events/s | **26.68M events/s (+17.7%)** |
-| [Enqueue attempt to result, p99](results/drain/#backpressure-and-latency), same workload | 60.77 µs | **46.08 µs** |
+| [Two-thread p99](results/pending/), 10M events, 1,024 vs 64 pending | 39.27 µs | **2.08 µs (−94.7%)** |
+| [Two-thread p99.9](results/pending/), same comparison | 69.23 µs | **2.96 µs (−95.7%)** |
 | [TCP replay requests](results/README.md#recovery-experiment), 10K UDP updates with loss, duplication and reordering | 276 | **112 (−59.4%)** |
 
 The [memory experiment](results/event-size/) reduced each event from 48 to 40 bytes. Peak resident memory includes the input, verification and latency samples. Throughput moved from 31.75M to 31.65M events/s with unchanged 84 ns p99 in this comparison.
 
 In the earlier [matching experiment](results/reprice/), moving resting orders directly between price queues beat the [cached price-level baseline](results/levels/) in all 12 direct replay pairs. The 10M-event input had 968,790 price changes and none triggered trades. On a [separate 1M-event input](results/reprice/#marketable-replacements) with 38,212 price changes that traded, the gain was 2.5%. All comparisons checked trades and final books. Allocation, queue and loopback results come from separate experiments.
 
-The [two-thread benchmark](results/drain/) processed up to 128 available events in place and beat single-event consumption in 23 of 24 pairs. Producers retried a full queue 52% more often in the latency profile. The 10M-event follow-up reached 25.84M events/s. Neither test used sockets.
+The [queue latency study](results/pending/) timed the first enqueue attempt through result consumption with a saturated producer. Limiting the producer to 64 pending events reduced p99 and p99.9 in all 24 pairs on 10M events. Throughput fell from 29.61M to 29.20M events/s, retries rose 7.3% and the longest delay rose from 10.05 to 18.21 ms. Earlier backpressure can shift waiting upstream. The [earlier throughput experiment](results/drain/) compared single-pop and in-place consumption at full capacity. Neither test used sockets.
 
 [Benchmark data and methodology](results/README.md) · [Engine](src/MatchingEngine.cpp) · [Order book](src/OrderBook.cpp) · [Reference model](bench/Replay.cpp) · [Feed simulator](net/feed.cpp) · [Backtesting](backtest/README.md)
 
@@ -103,6 +104,8 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/book_allocations --fifo
 ./build-release/book_pipeline 1000000
 ./build-release/book_pipeline 1000000 --drain 128
+./build-release/book_pipeline 10000000 --drain 128 --max-pending 64
+python3 -B bench/pending_report.py results/pending/first results/pending/repeat results/pending/third results/pending/fourth
 python3 bench/drain_report.py results/drain/first results/drain/repeat results/drain/third results/drain/fourth
 python3 bench/index_study.py --report results/event-size/first results/event-size/repeat
 python3 bench/index_study.py --report results/reprice/first results/reprice/repeat
@@ -116,4 +119,6 @@ bash bench/compare.sh d826a9c HEAD
 bash bench/profile.sh 4d032be c1ee4b6
 ```
 
-The direct replay arguments are event count, repetitions, seed, target order count and optional ticks per side (1–14,999, default 32). Set repetitions to zero for verification only. The pipeline defaults to comparing mutex and SPSC queues. Use `--drain N` (1–1,024) to compare single-event and in-place SPSC consumption. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.
+The direct replay arguments are event count, repetitions, seed, target order count and optional ticks per side (1–14,999, default 32). Set repetitions to zero for verification only. Both shell scripts need the named revisions in local git history. They write fresh builds and raw files to temporary directories.
+
+The pipeline defaults to comparing mutex and SPSC queues. Use `--drain N` to compare single-event and in-place SPSC consumption. Add `--max-pending K` to compare two in-place runs at the same drain limit. One permits all 1,024 slots and the other starts retrying at K pending events. Both arguments accept 1–1,024.

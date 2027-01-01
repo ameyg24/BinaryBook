@@ -61,9 +61,14 @@ target_link_libraries(ring_tests PRIVATE book Threads::Threads)
 add_test(NAME spsc_ring COMMAND ring_tests)
 add_test(NAME pipeline_equality COMMAND book_pipeline 10000)
 add_test(NAME pipeline_equality_drain COMMAND book_pipeline 10003 --drain 128)
+add_test(NAME pipeline_equality_pending COMMAND book_pipeline 10003 --drain 128 --max-pending 64)
 add_test(NAME pipeline_invalid_limit COMMAND book_pipeline 10 --drain 0)
-set_tests_properties(pipeline_invalid_limit PROPERTIES WILL_FAIL TRUE)
-set_tests_properties(spsc_ring pipeline_equality pipeline_equality_drain PROPERTIES TIMEOUT 30)
+add_test(NAME pipeline_zero_pending COMMAND book_pipeline 10 --drain 128 --max-pending 0)
+add_test(NAME pipeline_oversized_pending COMMAND book_pipeline 10 --drain 128 --max-pending 1025)
+set_tests_properties(pipeline_invalid_limit pipeline_zero_pending pipeline_oversized_pending
+                     PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
+set_tests_properties(spsc_ring pipeline_equality pipeline_equality_drain pipeline_equality_pending
+                     PROPERTIES TIMEOUT 30)
 
 add_library(backtest backtest/Backtest.cpp backtest/Ledger.cpp backtest/Tape.cpp)
 target_include_directories(backtest PUBLIC backtest)
